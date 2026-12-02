@@ -4650,12 +4650,12 @@ impl State {
         let (Some(host), Some(index)) = (heap.host(), heap.index(handle)) else {
             return;
         };
+        let mut timed = crate::mirror_stats::EntryTimer::start(crate::mirror_stats::DIRECT);
         if let Some(view) = host.mirror(index, handle, true) {
             if crate::mirror_stats::on() {
-                crate::mirror_stats::entry(
-                    crate::mirror_stats::DIRECT,
-                    crate::mirror_stats::class_of(Some(&view), false),
-                );
+                let class = crate::mirror_stats::class_of(Some(&view), false);
+                crate::mirror_stats::entry(crate::mirror_stats::DIRECT, class);
+                timed.class(class);
             }
             readable(list, u.kind, &view);
             // Up to date by this draw: not the texture pass's to make.
@@ -4664,6 +4664,8 @@ impl State {
             } else {
                 host.slot_tabled(index);
             }
+        } else {
+            timed.class(crate::mirror_stats::NONE);
         }
     }
 
@@ -4865,6 +4867,7 @@ impl State {
             // The whole range: a shader may index past the entries its
             // used-resource list names (descriptor arrays).
             for k in 0..n {
+                let mut timed = crate::mirror_stats::EntryTimer::start(crate::mirror_stats::FRESH);
                 let index = first + k;
                 let used = group.entry(k);
                 let in_selected = used.is_none() && selected.binary_search(&k).ok().is_some();
@@ -4897,8 +4900,9 @@ impl State {
                     if crate::mirror_stats::on() {
                         let constant = kind == Some(ResourceType::Cbv);
                         let class = crate::mirror_stats::class_of(view.as_ref(), constant);
-                        crate::mirror_stats::entry(crate::mirror_stats::FRESH, class);
+                        crate::mirror_stats::fresh_entry(class, used.is_some());
                         crate::mirror_stats::made(crate::mirror_stats::LISTED, class);
+                        timed.class(class);
                     }
                     let was = (listed.ready, listed.tabled);
                     if let Some(kind) = kind {
@@ -4941,8 +4945,9 @@ impl State {
                 match crate::descriptor::view(table + u64::from(k) * 32) {
                     Some(View::Constant(address, size)) => {
                         if crate::mirror_stats::on() {
-                            use crate::mirror_stats::{CBV, CONSTANT, FRESH};
-                            crate::mirror_stats::entry(FRESH, CBV);
+                            use crate::mirror_stats::{CBV, CONSTANT};
+                            crate::mirror_stats::fresh_entry(CBV, used.is_some());
+                            timed.class(CBV);
                             crate::mirror_stats::made(CONSTANT, CBV);
                             crate::mirror_stats::constant_bytes(u64::from(size));
                             crate::mirror_stats::constant_home(address, u64::from(size));
@@ -4958,8 +4963,9 @@ impl State {
                     Some(view) => {
                         if crate::mirror_stats::on() {
                             let class = crate::mirror_stats::class_of(Some(&view), false);
-                            crate::mirror_stats::entry(crate::mirror_stats::FRESH, class);
+                            crate::mirror_stats::fresh_entry(class, used.is_some());
                             crate::mirror_stats::made(crate::mirror_stats::CREATED, class);
+                            timed.class(class);
                         }
                         host.make_at_into(index, &view, &mut batch);
                         let kind = used.map(|u| u.kind).or_else(|| {
@@ -4984,8 +4990,9 @@ impl State {
                     }
                     None => {
                         if crate::mirror_stats::on() {
-                            use crate::mirror_stats::{NULL, OTHER};
+                            use crate::mirror_stats::{NONE, NULL, OTHER};
                             crate::mirror_stats::made(NULL, OTHER);
+                            timed.class(NONE);
                         }
                         host.make_null_into(index, &mut batch);
                         if used.is_some() {
