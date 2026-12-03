@@ -21,6 +21,11 @@
 // saves, cache folder (unless one is chosen) and logs. Nothing here is shared with an install of foxycat
 // or foxydillo.
 //
+// The window says which layer it will start: the build's name, commit, date and what it carries come
+// from a text file beside the layer (foxyhumanoid-layer.txt for foxyhumanoid-layer.exe; see LayerBuild),
+// and the layer's SHA-256 is worked out here, so a run's build can be checked against what was installed.
+// The same goes into the first line of every log.
+//
 // Built by scripts\build-launcher.ps1 with the C# compiler of the .NET Framework that every
 // Windows 10/11 has (C# 5: no newer syntax here).
 using System;
@@ -42,8 +47,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxyhumanoid layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.8.2.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
 
 namespace Foxyhumanoid
 {
@@ -969,6 +974,93 @@ namespace Foxyhumanoid
         }
     }
 
+    // Which layer the launcher starts. Its build is described by a text file beside it with the same
+    // name and .txt (foxyhumanoid-layer.txt), written when a build is installed:
+    //   build=h1
+    //   commit=0fe8fa1
+    //   date=2026-12-02
+    //   about=foxycat perf16 (CPU) + foxydillo d1 (constants of fresh tables read from copies on the card)
+    // Without that file the build is shown as not known. The SHA-256 is the layer's own, worked out here.
+    class LayerBuild
+    {
+        public string Name = "", Commit = "", Date = "", About = "";
+        public bool Described;
+        string sha = "";
+
+        public static LayerBuild Of(string exe)
+        {
+            LayerBuild b = new LayerBuild();
+            string txt = Path.Combine(Path.GetDirectoryName(exe), Path.GetFileNameWithoutExtension(exe) + ".txt");
+            try
+            {
+                if (File.Exists(txt))
+                {
+                    foreach (string raw in File.ReadAllLines(txt))
+                    {
+                        string line = raw.Trim();
+                        int eq = line.IndexOf('=');
+                        if (line.Length == 0 || line[0] == '#' || eq <= 0) continue;
+                        string key = line.Substring(0, eq).Trim().ToLowerInvariant(), value = line.Substring(eq + 1).Trim();
+                        if (key == "build") b.Name = value;
+                        else if (key == "commit") b.Commit = value;
+                        else if (key == "date") b.Date = value;
+                        else if (key == "about") b.About = value;
+                    }
+                    b.Described = b.Name.Length > 0;
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return b;
+        }
+
+        // The layer's SHA-256 in hex, worked out once ("" if it cannot be read).
+        public string Sha256(string exe)
+        {
+            if (sha.Length > 0) return sha;
+            try
+            {
+                using (FileStream f = File.OpenRead(exe))
+                using (System.Security.Cryptography.SHA256 h = System.Security.Cryptography.SHA256.Create())
+                {
+                    byte[] d = h.ComputeHash(f);
+                    StringBuilder s = new StringBuilder(64);
+                    foreach (byte x in d) s.Append(x.ToString("x2", CultureInfo.InvariantCulture));
+                    sha = s.ToString();
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return sha;
+        }
+
+        public string Title { get { return Described ? "foxyhumanoid " + Name : "foxyhumanoid"; } }
+
+        // "Layer h1 · 0fe8fa1 · 2026-12-02 · SHA-256 ebb1a537"
+        public string Line(string shaKnown)
+        {
+            const string dot = "  ·  ";
+            StringBuilder s = new StringBuilder("Layer ");
+            s.Append(Described ? Name : "(build not known)");
+            if (Commit.Length > 0) s.Append(dot).Append(Commit);
+            if (Date.Length > 0) s.Append(dot).Append(Date);
+            s.Append(dot).Append("SHA-256 ").Append(shaKnown.Length >= 8 ? shaKnown.Substring(0, 8) : "...");
+            return s.ToString();
+        }
+
+        public string Text_()
+        {
+            if (Described) return About.Length > 0 ? About : "No description of this build.";
+            return "No foxyhumanoid-layer.txt beside the layer: which build it is is not known here.";
+        }
+
+        // For the first line of the log.
+        public string LogPart(string exe)
+        {
+            return "layer: " + Path.GetFileName(exe) + " build=" + (Described ? Name : "?") + " commit=" + (Commit.Length > 0 ? Commit : "?") + " sha256=" + Sha256(exe);
+        }
+    }
+
     // The rows of options: a label, a list, and (in the F1 menu) when a change takes effect.
     class OptionsPanel : Panel
     {
@@ -1454,6 +1546,8 @@ namespace Foxyhumanoid
         readonly string here = Path.GetDirectoryName(Application.ExecutablePath);
         readonly TextBox gameBox, streamlineBox, cacheBox, extraBox;
         readonly Label status;
+        readonly Label buildLine, aboutLine;
+        LayerBuild layer;
         readonly OptionsPanel panel;
         readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer();
 
@@ -1489,18 +1583,26 @@ namespace Foxyhumanoid
                     if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Save(); }
                 }
             }
-            Text = "Foxyhumanoid";
+            layer = LayerBuild.Of(Victory);
+            Text = layer.Title;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
             AutoScaleMode = AutoScaleMode.None;
             const int w = 600, x = 28;
-            Label head = Theme.Label("Foxyhumanoid", Theme.Head, Theme.Text);
-            head.Location = new Point(x, 18);
-            Label sub = Theme.Label("Runs your own copy of the title. No game files are included.", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x + 2, 56);
-            int y = 88;
+            Label head = Theme.Label("foxyhumanoid", Theme.Head, Theme.Text);
+            head.Location = new Point(x, 14);
+            // The build that Play starts: name, commit, date, the layer's SHA-256, and what it carries.
+            buildLine = Theme.Label(layer.Line(""), Theme.Small, Theme.Accent);
+            buildLine.Location = new Point(x + 2, 52);
+            aboutLine = new Label();
+            aboutLine.Font = Theme.Small; aboutLine.ForeColor = Theme.Text; aboutLine.BackColor = Color.Transparent;
+            aboutLine.Location = new Point(x + 2, 70); aboutLine.Size = new Size(w - 2, 32);
+            aboutLine.Text = layer.Text_();
+            Label sub = Theme.Label("foxycat + foxydillo in one layer. Runs your own copy of the title; no game files are included.", Theme.Small, Theme.Dim);
+            sub.Location = new Point(x + 2, 104);
+            int y = 130;
             gameBox = PathRow("Game folder", x, y, w, PickGame);
             y += 34;
             streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
@@ -1550,12 +1652,12 @@ namespace Foxyhumanoid
             {
                 if (Recommended.Ask(this, store, card, false)) { panel.Fill(); status.Text = "The recommended settings are set."; }
             };
-            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
+            Controls.AddRange(new Control[] { head, buildLine, aboutLine, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
             ClientSize = new Size(w + 2 * x, y + 62);
             AcceptButton = play;
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
-            Shown += delegate { FirstStart(); };
+            Shown += delegate { ShowBuild(); FirstStart(); };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
                 store.Set("extra", extraBox.Text.Replace("\r", ""));
@@ -1579,6 +1681,23 @@ namespace Foxyhumanoid
             b.Click += delegate { pick(); };
             Controls.AddRange(new Control[] { l, t, b });
             return t;
+        }
+
+        // The build Play starts (the diagnostics one when chosen), with its SHA-256 worked out off the window's thread.
+        void ShowBuild()
+        {
+            string exe = Victory;
+            LayerBuild b = LayerBuild.Of(exe);
+            layer = b;
+            Text = b.Title;
+            buildLine.Text = b.Line("");
+            aboutLine.Text = File.Exists(exe) ? b.Text_() : Path.GetFileName(exe) + " is not beside this launcher.";
+            if (!File.Exists(exe)) return;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                string sha = b.Sha256(exe);
+                Ui(delegate { if (layer == b) buildLine.Text = b.Line(sha); });
+            });
         }
 
         void ShowPaths()
@@ -1752,6 +1871,7 @@ namespace Foxyhumanoid
             string console = Settings.SeriesS(store) ? "series-s" : "series-x";
             cancelled = false;
             loading = new LoadingForm();
+            loading.Text = layer.Title;
             loading.Skipped += delegate { EndProcess(tool); };
             loading.Cancelled += delegate { cancelled = true; EndProcess(tool); EndProcess(game); };
             loading.Show();
@@ -1930,7 +2050,8 @@ namespace Foxyhumanoid
                 List<string> parts = new List<string>();
                 foreach (KeyValuePair<string, string> p in env) if (p.Key != "VICTORY_GAME_DIR") parts.Add(p.Key + "=" + p.Value);
                 parts.Sort(StringComparer.Ordinal);
-                log.WriteLine("# launcher " + Application.ProductVersion + "; card: " + card.Name + string.Format(" {0:0.#} GB", card.Gb) + "; console=" + console + "; display=" + store.Get("display", "fullscreen") + "; switches: " + string.Join(" ", parts.ToArray()));
+                LayerBuild started = LayerBuild.Of(Victory);
+                log.WriteLine("# launcher " + Application.ProductVersion + "; " + started.LogPart(Victory) + "; card: " + card.Name + string.Format(" {0:0.#} GB", card.Gb) + "; console=" + console + "; display=" + store.Get("display", "fullscreen") + "; switches: " + string.Join(" ", parts.ToArray()));
                 Process p2 = new Process();
                 p2.StartInfo = Info(Victory, "run \"" + exe + "\" --console " + console + " --execute", here, env);
                 StreamWriter w = log;
