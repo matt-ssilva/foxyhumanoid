@@ -2,8 +2,8 @@
 
 **English** · [Português](#aviso-legal)
 
-foxycat is an unofficial, experimental research project: a fork of
-[foxhound](https://github.com/readmet3xt-lab/foxhound), a compatibility layer
+foxyhumanoid is an unofficial, experimental research project: a fork of
+[foxhound](https://github.com/readmet3xt-lab/foxhound) (by way of its forks foxycat and foxydillo), a compatibility layer
 that studies how software written for a game console can run on a Windows PC.
 
 - **Not affiliated.** This project is not affiliated with, endorsed, sponsored
@@ -33,8 +33,8 @@ that studies how software written for a game console can run on a Windows PC.
 
 ## Aviso legal
 
-foxycat é um projeto de pesquisa experimental e não oficial: um fork do
-[foxhound](https://github.com/readmet3xt-lab/foxhound), uma camada de
+foxyhumanoid é um projeto de pesquisa experimental e não oficial: um fork do
+[foxhound](https://github.com/readmet3xt-lab/foxhound) (pelos forks foxycat e foxydillo), uma camada de
 compatibilidade que estuda como software feito para um console de videogame
 pode rodar num PC com Windows.
 
