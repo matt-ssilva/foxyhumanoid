@@ -49,20 +49,23 @@ Matt:
 | `VICTORY_ASYNC_QUEUE=plan` | calcula para onde cada submissão iria com uma fila de compute própria e o que ela esperaria | já está no ini da h1; decide se a fila de verdade (S1) vale | ler a linha do plano na run da h1 |
 | `VICTORY_INPUT_RECORD` / `VICTORY_INPUT_PLAY` | grava a entrada por frame do mundo e a reproduz; a reprodução termina a run sozinha | dá carga idêntica entre builds: resolve a comparação "na mesma carga" | gravar uma vez a rota da casa (com o aval do Matt) e reproduzir duas vezes: medir o ruído |
 | DLSS Performance | upscaling pelo Streamline | a GPU cai de ~54 para 48–50 ms [V] | ligar na rota de referência |
-| `VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`, `VICTORY_SEND_BAR` | cópias e janelas escritas pela CPU direto na memória da placa (`D3D12_HEAP_TYPE_GPU_UPLOAD`) | no PC do upstream, num frame capturado: listas 26 em vez de 29 ms da placa, frame 32 em vez de 36; cópias 5,4 → 0,4 ms da placa (mas +5–6 ms na thread de envio) [V, outro PC] | **bloqueado no PC do Matt**: exige Resizable BAR e Windows 11 build 26080 ou mais nova (§3) |
+| `VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`, `VICTORY_SEND_BAR` | cópias e janelas escritas pela CPU direto na memória da placa (`D3D12_HEAP_TYPE_GPU_UPLOAD`) | no PC do upstream, num frame capturado: listas 26 em vez de 29 ms da placa, frame 32 em vez de 36; cópias 5,4 → 0,4 ms da placa (mas +5–6 ms na thread de envio) [V, outro PC] | **fora**: a API pede Windows 11 build 26080 ou mais nova, e o PC fica no Windows 10 (decisão do Matt, §3) |
 | `VICTORY_LAND_*`, linha "bytes of host copies over the bus" | diagnóstico de quais cópias atravessam o barramento, e em que sentido | aponta cópias que só os shaders escrevem e ninguém lê na CPU | ler a linha na run da h1 (B1) |
 
 ---
 
 ## 3. Mudanças no ambiente (processo, sem código)
 
-| Item | Efeito esperado | Custo | Teste que decide |
-|---|---|---|---|
-| **P1. Resizable BAR ligado** (BIOS: "Above 4G decoding" + "Re-Size BAR"; conferir no Painel de Controle da NVIDIA, Informações do sistema) | pré-requisito do P2 | minutos, se a placa-mãe e o VBIOS suportarem [?] | ver o campo "Resizable BAR" |
-| **P2. Windows 11 24H2** (build 26100 ≥ 26080) | destrava as GPU upload heaps e os três caminhos do §2 que já existem no código | atualização do sistema; o PC é de uso pessoal: decisão do Matt | A/B dos três interruptores na rota |
-| P3. Agendamento de GPU acelerado por hardware (HAGS) | a NVIDIA avisa que várias filas de compute não se sobrepõem sem ele | conferir a opção no Windows | registrar o estado na medição basal |
-| P4. Plano de energia "Alto desempenho" e nada pesado em segundo plano durante as runs | menos ruído entre runs | nenhum | ruído entre duas runs iguais |
-| P5. CPU com mais cache no mesmo soquete (Ryzen 7 5800X3D, se a BIOS suportar) | o trabalho de tradução e de envio vive de cache; o upstream mede num 7800X3D [I] | compra de hardware: só se o Matt quiser | não se testa antes; fica registrado como opção |
+Decisão do Matt (2026-12-03): **o hardware e o sistema ficam como estão**; a meta é caber num setup
+médio. Nada de Windows 11 nem de CPU nova.
+
+| Item | Estado |
+|---|---|
+| P1. Resizable BAR | já ligado no PC (Windows 10). Não muda nada para o layer: a API do D3D12 que o expõe (GPU upload heaps) pede Windows 11 |
+| P2. Windows 11 24H2 | **fora** (decisão do Matt) |
+| P3. Agendamento de GPU acelerado por hardware (HAGS) | conferir e registrar na medição basal: a NVIDIA avisa que várias filas de compute não se sobrepõem sem ele |
+| P4. Plano de energia "Alto desempenho" e nada pesado em segundo plano nas runs | conferir; reduz ruído |
+| P5. CPU com mais cache | **fora** (decisão do Matt): espremer o 3600X |
 
 ---
 
@@ -134,7 +137,7 @@ que voltam [I]. *Custo:* médio, só host. *Decide:* a linha de tráfego da h1, 
 | Reescrever a camada do zero | — | jogaria fora um ano de correção (HLE, cópias, tradutor) | não: o núcleo é o ativo; refatorar no lugar |
 
 **Conclusão:** a arquitetura fica. O caminho é terminar a Ideia D até o bindless (C1→C2→C3),
-abrir a fila assíncrona (S1, S2), atualizar o ambiente (P1, P2) e cortar o barramento (B1).
+abrir a fila assíncrona (S1, S2) e cortar o barramento (B1), no hardware que existe.
 
 ---
 
@@ -161,7 +164,7 @@ abrir a fila assíncrona (S1, S2), atualizar o ambiente (P1, P2) e cortar o barr
 | # | Item | Tipo | Preparação de 1 h? |
 |---|---|---|---|
 | 1 | Run da h1 com plano da fila, tráfego e perfil | medição basal | sim (a primeira) |
-| 2 | P1/P3/P4 conferidos; rota gravada; ruído de duas runs | processo | não |
+| 2 | P3/P4 conferidos; ruído de duas runs; rota gravada quando o Matt avisar | processo | não |
 | 3 | `ONE_CACHE=1` (A/B) | ligar | não |
 | 4 | C1 (outros e sem nome como nulo) | host | não |
 | 5 | B1 (não buscar o que a CPU não lê) | host | não |
@@ -169,8 +172,7 @@ abrir a fila assíncrona (S1, S2), atualizar o ambiente (P1, P2) e cortar o barr
 | 7 | S1 (fila de compute) | host | não |
 | 8 | E1 (write watch e refreshes) | host | não |
 | 9 | C2 + C3 (bindless) | tradutor | sim, juntos |
-| 10 | P2 (Windows 11 + BAR) e os três caminhos do §2 | ambiente | não |
-| 11 | S3 (Ideia E) | tradutor | sim |
+| 10 | S3 (Ideia E) | tradutor | sim |
 
 A ordem é por custo e risco, não por tamanho do ganho: os itens só de host vêm primeiro porque cada
 um vira uma run de 5 minutos, sem preparação.

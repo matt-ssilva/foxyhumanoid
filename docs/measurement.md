@@ -54,9 +54,9 @@ Na ordem. Cada um diz o que o Matt faz e quanto tempo leva.
 | # | Teste | O Matt faz | Tempo |
 |---|---|---|---|
 | T0 | **Run da h1** | abre o `Foxyhumanoid.exe`, confere na janela "Layer h1 · 0fe8fa1", aperta Play, **não aperta Skip** na preparação, joga a rota da casa e diz "Feito" com o relógio da tela | ~1 h de preparação (pode ficar sozinho) + 5 min |
-| T1 | Conferir o ambiente | Painel de Controle da NVIDIA → Informações do sistema: "Resizable BAR" e versão do driver; Windows → Configurações → Tela → Gráficos: HAGS; plano de energia; modelo da placa-mãe | 5 min, sem jogar |
+| T1 | Conferir o ambiente | versão do driver da NVIDIA; Windows → Configurações → Tela → Gráficos: HAGS; plano de energia (o Resizable BAR já está ligado) | 5 min, sem jogar |
 | T2 | Ruído | repetir a T0 igual | 5 min (sem preparação) |
-| T3 | Rota gravada | com o aval dele: uma run com `VICTORY_INPUT_RECORD=<logs>/rota-casa.txt`, fazendo a rota de sempre; o arquivo fica só no PC | 5 min |
+| T3 | Rota gravada | quando o Matt avisar: uma run com `VICTORY_INPUT_RECORD=<logs>/rota-casa.txt`, fazendo a rota de sempre; o arquivo fica só no PC | 5 min |
 | T4 | `VICTORY_ONE_CACHE=1` | uma run com a rota | 5 min |
 | T5 | DLSS Performance | uma run com a rota | 5 min |
 

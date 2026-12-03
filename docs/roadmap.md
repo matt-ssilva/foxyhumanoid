@@ -19,6 +19,7 @@ Atualizado em 2026-12-03. Convenção: [V] medido ou lido no código; [I] infer�
 
 **30 fps estáveis** (33,3 ms por frame) no PC de teste, no trajeto da casa, perfil Series S, 1080p,
 DLSS desligado nas medições. Depois disso, bugs visuais e então **60 fps** (16,7 ms).
+O hardware e o sistema ficam como estão (decisão do Matt): o alvo é um setup médio, não um upgrade.
 
 PC de teste: RTX 3060 Ti 8 GB, Ryzen 5 3600X (6 núcleos, 12 threads, dois CCX), 32 GB DDR4-3200,
 Windows 10 19045.
@@ -74,14 +75,15 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 | **3.5** Aviso a cada +2 fps | Regra em `measurement.md` §6 | — |
 | **4.x** | Bloqueado até 30 fps | — |
 
-### Decisões que são do Matt
+### Decisões do Matt (2026-12-03)
 
-1. **Gravar a rota da casa** com `VICTORY_INPUT_RECORD` (uma vez; fica só no PC). A regra antiga era
-   não gravar o input dele; sem a rota, a automação (3.3) não tem carga repetível.
-2. **Resizable BAR e Windows 11 24H2.** Os caminhos de escrita direta na memória da placa já estão
-   no código e pedem os dois; o PC está no Windows 10 19045.
-3. **Runs automáticas no PC** (uso do computador ou tarefa agendada) e em que horários.
-4. Opcional: CPU com mais cache no mesmo soquete (`gaps.md` §3, P5).
+1. **Rota gravada:** não na primeira run da h1; o Matt avisa quando gravar.
+2. **Ambiente fica como está.** O Resizable BAR já está ligado no Windows 10; o Windows 11 não entra.
+   A meta é espremer até caber num setup médio. Os três caminhos de GPU upload heap
+   (`VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`, `VICTORY_SEND_BAR`) ficam fora, porque essa API do
+   D3D12 pede Windows 11 build 26080 ou mais nova.
+3. **Runs automáticas no PC:** liberadas depois da rota gravada.
+4. **CPU:** fica o Ryzen 5 3600X.
 
 ---
 
