@@ -5173,6 +5173,7 @@ impl State {
                         let slot = (std::ptr::from_ref(heap) as usize, index);
                         list.defer_constants(to, address as *const u8, size as usize, slot);
                         host.constant_at_into(index, &buffer, gpu, size, &mut batch);
+                        host.snap_entry(index, &buffer, gpu, size);
                     }
                     Some(view) => {
                         if crate::mirror_stats::on() {

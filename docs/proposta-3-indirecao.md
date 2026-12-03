@@ -134,3 +134,37 @@ não tem verificação de limite. [I] Leitura mais provável: num início de cen
 do host chegou com valor errado (cópia não atualizada a tempo ou entrada da BVT de outro uso), e o shader
 leu o SRV raiz num deslocamento fora do buffer: falha de página. Isto entra no desenho: a TVT/BVT só pode
 apontar para dados que a mesma submissão garante atualizados, com escrita atômica e liberação por época.
+
+### 8b. A bisseção da tarde (2026-12-03, 17 runs com a d1) [V]
+
+Placar: com a d1 servindo de fato os constant buffers, **travou em 10 de 15 runs**, sempre `0x887A0006` sem
+falha de página, sempre numa execução indireta de malha (as mesmas quatro pipelines, a `9bfc2a16c35cb95b`
+na maioria), entre 29 s e 4,5 min de mundo. Sem a d1: 0 em ~14. Nenhuma variante passou 4 vezes seguidas.
+
+O que **não** é a causa (cada uma travou com a mudança aplicada):
+
+| Hipótese | Teste | Resultado |
+|---|---|---|
+| cópias novas demais no início da cena | `VICTORY_MIRROR_YOUNG` | travou |
+| refresh de blocos de 64 KiB por cima do que shaders escreveram | `VICTORY_MIRROR_EXACT=1` | travou |
+| fila de cópia do relay correndo junto com a submissão | `VICTORY_RELAY_COPY=0` | travou |
+| programas que leem o constant buffer como bytes (gêmeo nulo) | `VICTORY_MIRROR_CBV_EXCLUDE=1` | travou |
+| relay / envios adiantados (sem sobreposição CPU×GPU) | `VICTORY_RELAY=0` (release) | travou |
+| cópias do título dentro da submissão (a d1 lê o fim, o caminho antigo o ponto do draw) | `VICTORY_MIRROR_COPIED=0` (h9) | travou |
+| constantes de dispatches que escrevem o que o draw lê | `VICTORY_MIRROR_CBV_FOR=draws` (h10) | travou (2 passes de sorte antes) |
+
+O que sobra, em ordem de suspeita [I]:
+
+1. **O caminho do programa pela `SLOT_BVT`** (tradutor). Teste: os mesmos bytes por uma view comum da cópia
+   (`VICTORY_MIRROR_CBV_VIEW=1`, h11). Só ~900 de ~15 mil constant buffers por frame começam em 256 bytes da
+   cópia, então a run que passou (MV1) não decide. Falta o teste inverso: a BVT apontando para um snapshot
+   (o scratch da lista), bytes do caminho antigo pelo caminho novo.
+2. **Bytes que a placa escreve na cópia durante a submissão.** Quase todo constant buffer da d1 (14,4 mil
+   de 14,4 mil por frame) mora numa cópia que shaders escrevem; o caminho antigo tira um snapshot no começo
+   da submissão, a d1 lê ao vivo. `VICTORY_MIRROR_WRITTEN=0` (h12) desliga a d1 quase toda (sobram 18 por
+   frame), então também não decide.
+
+Consequência para a F1c: as views de buffer "placed" já leem a cópia ao vivo hoje e não travam, então o
+item 2 não as ameaça; o item 1 sim, porque a F1c usaria o mesmo caminho pela BVT. **Antes da F1c, o teste
+"BVT → snapshot" tem que passar 4 vezes seguidas.** A d1 fica desligada (ela vale ~+0,8–1 fps quando não
+trava, R7/R10 contra R8/R13).

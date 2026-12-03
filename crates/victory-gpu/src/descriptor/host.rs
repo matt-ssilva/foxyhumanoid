@@ -198,6 +198,17 @@ struct Copies {
     full: bool,
 }
 
+/// `VICTORY_MIRROR_SNAP=1`: raw views of our own upload buffers (lists' scratch, the card's
+/// buffers between steps) that the old path's constant buffers lie in, for programs to read
+/// them through `SLOT_BVT`. Held for the heap's life, like [`Copies`].
+#[derive(Default)]
+struct Snaps {
+    base: Option<u32>,
+    held: Vec<ID3D12Resource>,
+    index: std::collections::HashMap<usize, u32>,
+    full: bool,
+}
+
 pub(crate) struct HostHeap {
     /// Identity of this host heap instance, checked by [`release`] so a stale
     /// list resetting after a title heap was replaced at the same address does
@@ -284,6 +295,8 @@ pub(crate) struct HostHeap {
     bvt: Option<(ID3D12Resource, u64, usize)>,
     /// The raw views of the host copies those entries name ([`Copies`]).
     copies: Mutex<Copies>,
+    /// The raw views of our buffers for [`mirror_snap`] ([`Snaps`]).
+    snaps: Mutex<Snaps>,
     /// Title slots holding buffer views. Such a view gets its host slot
     /// (and its memory a host copy) only when something reads it: a draw
     /// through a table, or [`HostHeap::buffer_slots`] for shaders that pick
@@ -2548,6 +2561,7 @@ impl HostHeap {
             strides,
             bvt,
             copies: Mutex::default(),
+            snaps: Mutex::default(),
             buffers: Slots::new(count as usize),
             changed: Slots::new(count as usize),
             textures: Mutex::new(TextureQueue::with_marks(marks.clone())),
@@ -3991,7 +4005,7 @@ impl HostHeap {
         // (below) is no longer one.
         if let Some((_, _, data)) = &self.bvt
             && index < victory_shader::emit::SLOT_STRIDES_COUNT
-            && mirror_cbv()
+            && (mirror_cbv() || mirror_snap())
         {
             // SAFETY: inside the mapping, as above: the entry's first dword
             // says whether the others are read.
@@ -4593,6 +4607,81 @@ impl HostHeap {
         true
     }
 
+    /// The slot of the raw view of `buffer` (one of our upload buffers of at most 8 MiB) in the
+    /// run of [`Snaps`], made at the first ask, and the bytes it covers. `None`: too big, or
+    /// the run is full.
+    fn snap_view(&self, buffer: &ID3D12Resource) -> Option<(u32, u64)> {
+        use windows::core::Interface;
+        const MOST: u32 = 2048;
+        // SAFETY: a live buffer.
+        let width = unsafe { buffer.GetDesc() }.Width;
+        if width > 8 << 20 {
+            return None;
+        }
+        let key = buffer.as_raw() as usize;
+        let mut snaps = self.snaps.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&slot) = snaps.index.get(&key) {
+            return Some((slot, width));
+        }
+        if snaps.full || snaps.held.len() as u32 >= MOST {
+            if !snaps.full {
+                snaps.full = true;
+                tracing::warn!(most = MOST, "VICTORY_MIRROR_SNAP: the run of views of our buffers is full: the rest are read as constant buffer views");
+            }
+            return None;
+        }
+        let base = match snaps.base {
+            Some(base) => base,
+            None => {
+                let Some(base) = self.dynamic(MOST) else {
+                    snaps.full = true;
+                    return None;
+                };
+                for n in 0..MOST {
+                    self.null_raw_at(base + n);
+                }
+                snaps.base = Some(base);
+                base
+            }
+        };
+        let slot = base + snaps.held.len() as u32;
+        self.raw_at(slot, buffer, 0, width);
+        snaps.held.push(buffer.clone());
+        snaps.index.insert(key, slot);
+        Some((slot, width))
+    }
+
+    /// With [`mirror_snap`]: slot `index`, just made a constant buffer view of `size` bytes at
+    /// `gpu` in `buffer`, is read by programs through its entry in `SLOT_BVT` instead (a raw
+    /// view of the same buffer, the bytes it begins at, the size): the old path's bytes by the
+    /// d1's path. Call after the view is made (making it zeroes the entry).
+    pub(crate) fn snap_entry(&self, index: u32, buffer: &ID3D12Resource, gpu: u64, size: u32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some((_, _, bvt)) = &self.bvt else { return };
+        if !mirror_snap() || size == 0 || index >= victory_shader::emit::SLOT_STRIDES_COUNT {
+            return;
+        }
+        let Some((view, covered)) = self.snap_view(buffer) else {
+            SNAP_COUNTS[1].fetch_add(1, Relaxed);
+            return;
+        };
+        // SAFETY: a live buffer.
+        let at = gpu - unsafe { buffer.GetGPUVirtualAddress() };
+        if at + u64::from(size) > covered {
+            SNAP_COUNTS[1].fetch_add(1, Relaxed);
+            return;
+        }
+        // SAFETY: as in `mirror_constant`.
+        unsafe {
+            let entry = (*bvt as *mut u32).add(index as usize * 4);
+            entry.add(1).write_volatile(at as u32);
+            entry.add(2).write_volatile(size);
+            entry.add(3).write_volatile(0);
+            entry.write_volatile(view);
+        }
+        SNAP_COUNTS[0].fetch_add(1, Relaxed);
+    }
+
     /// [`HostHeap::mirror_constant`] with a constant buffer view of the host copy itself, in
     /// place of the copy's entry in `SLOT_BVT` (`VICTORY_MIRROR_CBV_VIEW=1`, a diagnostic):
     /// the draw reads the same bytes the d1 gives it, the way it reads any constant buffer.
@@ -4679,6 +4768,7 @@ impl HostHeap {
             if let Some(old) = self.write_constant_slot(host, buffer, buffer_gpu, keep, (index, gpu, size)) {
                 retired.push(old);
             }
+            self.snap_entry(index, buffer, gpu, size);
         }
         crate::host::retire_resources(retired);
     }
@@ -8340,7 +8430,8 @@ pub(crate) fn list_views_line(frames: f64) -> String {
          constant buffers of young copies left to the old path (VICTORY_MIRROR_YOUNG={}): {:.1}; \
          of memory title copies wrote (VICTORY_MIRROR_COPIED=0: {}): {:.0} ({} pieces of 256 bytes known, {} copies too long to note); \
          views over host copies (VICTORY_MIRROR_CBV_VIEW={}): {:.0}, not on 256 bytes {:.0}; \
-         d1 candidates in copies shaders never wrote {:.0}, in written ones {:.0} (VICTORY_MIRROR_WRITTEN=0 leaves those)",
+         d1 candidates in copies shaders never wrote {:.0}, in written ones {:.0} (VICTORY_MIRROR_WRITTEN=0 leaves those); \
+         old-path constant buffers read through SLOT_BVT (VICTORY_MIRROR_SNAP={}): {:.0}, left as views {:.0}",
         keep_recordings(),
         u8::from(view_cache()),
         mirror_young(),
@@ -8354,6 +8445,9 @@ pub(crate) fn list_views_line(frames: f64) -> String {
         MIRROR_VIEW_COUNTS[1].swap(0, Relaxed) as f64 / frames,
         MIRROR_WRITTEN_COUNTS[0].swap(0, Relaxed) as f64 / frames,
         MIRROR_WRITTEN_COUNTS[1].swap(0, Relaxed) as f64 / frames,
+        u8::from(mirror_snap()),
+        SNAP_COUNTS[0].swap(0, Relaxed) as f64 / frames,
+        SNAP_COUNTS[1].swap(0, Relaxed) as f64 / frames,
     )
 }
 
@@ -8482,6 +8576,19 @@ fn mirror_written_ok(shadow: &crate::shadow::Shadow) -> bool {
 /// The d1's constant buffers in host copies shaders never were declared to write, and in
 /// copies they were ([`mirror_written_ok`]).
 pub(crate) static MIRROR_WRITTEN_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// `VICTORY_MIRROR_SNAP=1` (with `VICTORY_MIRROR=1` for the programs, and the d1 off: a
+/// diagnostic): the old path's constant buffers of fresh tables (a snapshot in a list's scratch,
+/// or in the card's buffer between steps) are read by programs through `SLOT_BVT`, as the d1's
+/// are. Proposal 3, F1b: if the card stops with it, the fault is in that path; if not, in the
+/// bytes the d1 gives (the host copy, read as the draw runs).
+pub(crate) fn mirror_snap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| victory_shader::emit::mirror() && std::env::var_os("VICTORY_MIRROR_SNAP").is_some_and(|v| v == "1"))
+}
+
+/// Of [`mirror_snap`]: entries written; constant buffers left as views (no room, too big).
+pub(crate) static SNAP_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Constant buffers the d1 left to the old path for a young copy ([`mirror_young`]).
 pub(crate) static MIRROR_YOUNG_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
