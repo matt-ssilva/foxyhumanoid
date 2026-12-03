@@ -8302,11 +8302,16 @@ pub(crate) fn list_views_line(frames: f64) -> String {
     format!(
         "views in lists' tables per frame: {made:.0} made, {copied:.0} copied ({kept:.0} of those made in an earlier piece of the list, VICTORY_LIST_VIEWS_KEEP={}); a thread's views started over {over:.1} times; \
          texture views kept across recordings (VICTORY_VIEW_CACHE={}): {hit:.0} used, {stale:.1} stale, {put:.1} made, all started over {cleared:.2} times; \
-         constant buffers of young copies left to the old path (VICTORY_MIRROR_YOUNG={}): {:.1}",
+         constant buffers of young copies left to the old path (VICTORY_MIRROR_YOUNG={}): {:.1}; \
+         of memory title copies wrote (VICTORY_MIRROR_COPIED=0: {}): {:.0} ({} pieces of 256 bytes known, {} copies too long to note)",
         keep_recordings(),
         u8::from(view_cache()),
         mirror_young(),
-        MIRROR_YOUNG_SKIPPED.swap(0, Relaxed) as f64 / frames
+        MIRROR_YOUNG_SKIPPED.swap(0, Relaxed) as f64 / frames,
+        u8::from(mirror_skip_copied()),
+        MIRROR_COPIED_COUNTS[2].swap(0, Relaxed) as f64 / frames,
+        MIRROR_COPIED_COUNTS[0].load(Relaxed),
+        MIRROR_COPIED_COUNTS[1].load(Relaxed),
     )
 }
 
@@ -8408,6 +8413,57 @@ fn mirror_young() -> u64 {
 
 /// Constant buffers the d1 left to the old path for a young copy ([`mirror_young`]).
 pub(crate) static MIRROR_YOUNG_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `VICTORY_MIRROR_COPIED=0` (with the d1): a constant buffer in title memory that a title
+/// copy has ever written (256-byte pieces) keeps the old path, a snapshot of its bytes for the
+/// draw. Proposal 3, F1b: the steps of a submission run on the CPU in the order recorded
+/// before the card runs any of it, so a fill (the old path) takes a constant buffer's bytes as
+/// they are at its draw, while the d1's host copy holds them as they are after the last step:
+/// a draw recorded before a title copy into its constants reads what the copy put there.
+/// Learned as copies are recorded: the title's ring of constants comes round again every frame.
+pub(crate) fn mirror_skip_copied() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| mirror_cbv() && std::env::var_os("VICTORY_MIRROR_COPIED").is_some_and(|v| v == "0"))
+}
+
+const COPIED_SHARDS: usize = 64;
+/// The 256-byte pieces of title memory title copies wrote ([`mirror_skip_copied`]).
+static COPIED: std::sync::LazyLock<[std::sync::RwLock<std::collections::HashSet<u64, std::hash::BuildHasherDefault<crate::host::AddressHash>>>; COPIED_SHARDS]> =
+    std::sync::LazyLock::new(|| std::array::from_fn(|_| std::sync::RwLock::default()));
+static COPIED_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Pieces noted, copies too long to note (over 1 MiB), constant buffers left to the old path.
+pub(crate) static MIRROR_COPIED_COUNTS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// A title copy into `[dst, dst + len)` was recorded ([`mirror_skip_copied`]).
+pub(crate) fn note_title_copy(dst: usize, len: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if len == 0 || !mirror_skip_copied() {
+        return;
+    }
+    if len > 1 << 20 {
+        MIRROR_COPIED_COUNTS[1].fetch_add(1, Relaxed);
+        return;
+    }
+    let (first, last) = (dst as u64 >> 8, (dst + len - 1) as u64 >> 8);
+    for piece in first..=last {
+        let shard = &COPIED[piece as usize % COPIED_SHARDS];
+        if !shard.read().unwrap_or_else(|e| e.into_inner()).contains(&piece)
+            && shard.write().unwrap_or_else(|e| e.into_inner()).insert(piece)
+        {
+            MIRROR_COPIED_COUNTS[0].fetch_add(1, Relaxed);
+        }
+    }
+    COPIED_ANY.store(true, Relaxed);
+}
+
+/// Whether a title copy has written any of `[address, address + size)` ([`note_title_copy`]).
+pub(crate) fn title_copied(address: u64, size: u32) -> bool {
+    if !COPIED_ANY.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let (first, last) = (address >> 8, (address + u64::from(size.max(1)) - 1) >> 8);
+    (first..=last).any(|piece| COPIED[piece as usize % COPIED_SHARDS].read().unwrap_or_else(|e| e.into_inner()).contains(&piece))
+}
 
 /// Whether translating threads keep texture views across the recordings they translate
 /// (`VICTORY_VIEW_CACHE=1`; off by default): proposal 3, phase F1a. A thread made ~21,700 views

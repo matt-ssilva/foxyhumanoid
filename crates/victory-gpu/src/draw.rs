@@ -5088,7 +5088,14 @@ impl State {
                         if mirror_cbv && !reads_only_as_constant && crate::mirror_stats::on() {
                             crate::mirror_stats::mirrored(3);
                         }
-                        if mirror_cbv && reads_only_as_constant {
+                        let copied = mirror_cbv
+                            && reads_only_as_constant
+                            && crate::descriptor::host::mirror_skip_copied()
+                            && crate::descriptor::host::title_copied(address, size);
+                        if copied {
+                            crate::descriptor::host::MIRROR_COPIED_COUNTS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        if mirror_cbv && reads_only_as_constant && !copied {
                             let found = match &last_copy {
                                 Some(shadow) if shadow.span().0 <= address
                                     && address + u64::from(size) <= shadow.span().0 + shadow.span().1 => Some(shadow.clone()),
