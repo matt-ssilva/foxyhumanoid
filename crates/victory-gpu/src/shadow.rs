@@ -79,6 +79,9 @@ pub(crate) struct Shadow {
     /// When the copy was last asked for (`crate::host::moment`): a window
     /// outside buffers nothing asked for in a while, and nothing holds, is
     /// let go ([`let_go_idle`]).
+    /// The frame the copy was made in ([`crate::frame::current`]): `VICTORY_MIRROR_YOUNG` keeps
+    /// the d1 from serving constant buffers out of copies younger than that many frames.
+    born: u64,
     used: AtomicU64,
     /// The lowest and highest title address asked for in the copy (a
     /// window is 4 MiB whatever was asked: measured for the memory line).
@@ -3821,6 +3824,7 @@ impl Shadow {
             merging: RwLock::default(),
             kept: Mutex::default(),
             used: AtomicU64::new(crate::host::moment()),
+            born: crate::frame::current(),
             asked: [AtomicU64::new(u64::MAX), AtomicU64::new(0)],
             unsized_asks: AtomicU64::new(0),
             written: Default::default(),
@@ -5103,6 +5107,11 @@ impl Shadow {
     /// ([`cards`]).
     pub(crate) fn carded(&self) -> bool {
         self.card.is_some()
+    }
+
+    /// How many frames ago the copy was made.
+    pub(crate) fn age(&self) -> u64 {
+        crate::frame::current().saturating_sub(self.born)
     }
 
     /// Shaders store in it what is not declared: from here on only the dwords

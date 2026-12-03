@@ -4554,6 +4554,12 @@ impl HostHeap {
         if !shadow.carded() && !mirror_pc() {
             return false;
         }
+        // F1b experiment: the d1 travou only at a scene's start (~80-150 s), when copies are new;
+        // with `VICTORY_MIRROR_YOUNG=n` a copy younger than n frames is not read from.
+        if shadow.age() < mirror_young() {
+            MIRROR_YOUNG_SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
         let Some((view, covered)) = self.copy_view(shadow) else { return false };
         let at = shadow.offset(address);
         if at + u64::from(size) > covered {
@@ -8295,9 +8301,12 @@ pub(crate) fn list_views_line(frames: f64) -> String {
     let [hit, stale, put, cleared] = [0, 1, 2, 3].map(|i| VIEW_CACHE_COUNTS[i].swap(0, Relaxed) as f64 / frames);
     format!(
         "views in lists' tables per frame: {made:.0} made, {copied:.0} copied ({kept:.0} of those made in an earlier piece of the list, VICTORY_LIST_VIEWS_KEEP={}); a thread's views started over {over:.1} times; \
-         texture views kept across recordings (VICTORY_VIEW_CACHE={}): {hit:.0} used, {stale:.1} stale, {put:.1} made, all started over {cleared:.2} times",
+         texture views kept across recordings (VICTORY_VIEW_CACHE={}): {hit:.0} used, {stale:.1} stale, {put:.1} made, all started over {cleared:.2} times; \
+         constant buffers of young copies left to the old path (VICTORY_MIRROR_YOUNG={}): {:.1}",
         keep_recordings(),
-        u8::from(view_cache())
+        u8::from(view_cache()),
+        mirror_young(),
+        MIRROR_YOUNG_SKIPPED.swap(0, Relaxed) as f64 / frames
     )
 }
 
@@ -8380,6 +8389,18 @@ impl ListViews {
         D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.start + i as usize * self.step }
     }
 }
+
+/// Frames a host copy must have lived before the d1 serves constant buffers out of it
+/// (`VICTORY_MIRROR_YOUNG`; 0, unset: any copy). Proposal 3, F1b: the d1's GPU stops (run D1,
+/// 2026-12-03: an indirect mesh dispatch ran for seconds, no page fault) came only at a scene's
+/// start, when many copies are new.
+fn mirror_young() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("VICTORY_MIRROR_YOUNG").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+
+/// Constant buffers the d1 left to the old path for a young copy ([`mirror_young`]).
+pub(crate) static MIRROR_YOUNG_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether translating threads keep texture views across the recordings they translate
 /// (`VICTORY_VIEW_CACHE=1`; off by default): proposal 3, phase F1a. A thread made ~21,700 views
