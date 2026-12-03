@@ -86,8 +86,10 @@ e das runs S1–S4, D1, C1–C2 (`learnings.md` §1.2b, lições 30–34).
 1. **Rota gravada:** não na primeira run da h1; o Matt avisa quando gravar.
 2. **Ambiente fica como está.** O Resizable BAR já está ligado no Windows 10; o Windows 11 não entra.
    A meta é espremer até caber num setup médio. Os três caminhos de GPU upload heap
-   (`VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`, `VICTORY_SEND_BAR`) ficam fora, porque essa API do
-   D3D12 pede Windows 11 build 26080 ou mais nova.
+   (`VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`, `VICTORY_SEND_BAR`) não funcionam pela API do D3D12, que
+   pede Windows 11 build 26080. *Atualização do mesmo dia:* o NVAPI dá a mesma memória no Windows 10
+   (`VICTORY_CVV`, h5), mas o driver mostra só 224 MB visíveis pela CPU para o exe: o ReBAR não está valendo
+   para ele (lição 31).
 3. **Runs automáticas no PC:** liberadas depois da rota gravada.
 4. **CPU:** fica o Ryzen 5 3600X.
 
