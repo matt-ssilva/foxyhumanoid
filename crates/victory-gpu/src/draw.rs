@@ -4782,6 +4782,12 @@ impl State {
             if needs_snapshot {
                 fresh[usize::from(slot / 64)] |= 1u64 << (slot % 64);
             }
+            if crate::census::on()
+                && let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot))
+                && let Some(index) = self.heap_of(table).and_then(|heap| heap.index(table))
+            {
+                crate::census::table(index, needs_snapshot);
+            }
         }
         {
             let _timer = crate::mirror_stats::Timer::start(crate::mirror_stats::DIRECT);
@@ -4841,7 +4847,11 @@ impl State {
                 for k in 0..n {
                     let at = table + u64::from(k) * 32;
                     // SAFETY: a descriptor slot in title memory.
-                    h.add(unsafe { (at as *const [u32; 3]).read_unaligned() });
+                    let words = unsafe { (at as *const [u32; 3]).read_unaligned() };
+                    if crate::census::on() {
+                        crate::census::slot(words);
+                    }
+                    h.add(words);
                 }
                 // (With `VICTORY_MIRROR_CBV=1` also how the pipeline reads the entries: a
                 // table whose constant buffers one pipeline's programs read from a

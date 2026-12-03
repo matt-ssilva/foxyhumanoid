@@ -75,6 +75,9 @@ def scan(path):
         return row
     p = program(dxil)
     row['main_bitcode'] = len(p[0]) if p and p[0][:4] == BITCODE else 0
+    # The console compiler's mark for a program whose bitcode was stripped
+    # (`__XBOX_FULL_PRECOMPILE_PROMISE`): four bytes "NOBC" in its place.
+    row['stripped'] = bool(p) and p[0] == b'NOBC'
     kinds = xdat(dxil)
     row['xdat'] = ' '.join(f'{k:#x}:{s}' for k, _, s in kinds)
     inner = 0
@@ -110,7 +113,7 @@ def main():
         n = len(sizes)
         q = lambda f: sizes[min(n - 1, int(f * n))]
         print(f'{stage:>10}: {n:6d}; bitcode size min {sizes[0]} p10 {q(.1)} median {q(.5)} p90 {q(.9)} max {sizes[-1]}; '
-              f'RTS0 {sum(r.get("rts0", False) for r in rs)}, debug {sum(r.get("debug", False) for r in rs)}, '
+              f'stripped (NOBC) {sum(r.get("stripped", False) for r in rs)}, RTS0 {sum(r.get("rts0", False) for r in rs)}, debug {sum(r.get("debug", False) for r in rs)}, '
               f'Xbox names {sum(r.get("xbox_names", False) for r in rs)}, dx.op names {sum(r.get("dx_op_names", False) for r in rs)}, '
               f'errors {sum("error" in r for r in rs)}')
     hist = collections.Counter()
@@ -123,7 +126,7 @@ def main():
     parts_seen = collections.Counter(p.split(':')[0] for r in rows for p in r.get('parts', '').split())
     print('parts:', ', '.join(f'{k} x{v}' for k, v in sorted(parts_seen.items())))
     if len(sys.argv) > 2:
-        keys = ['shader', 'stage', 'bytes', 'bitcode', 'main_bitcode', 'inner_bitcode', 'rts0', 'debug',
+        keys = ['shader', 'stage', 'bytes', 'stripped', 'bitcode', 'main_bitcode', 'inner_bitcode', 'rts0', 'debug',
                 'xbox_names', 'dx_op_names', 'xdat', 'parts', 'error']
         with open(sys.argv[2], 'w') as f:
             f.write(','.join(keys) + '\n')

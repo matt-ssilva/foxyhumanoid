@@ -11462,6 +11462,7 @@ impl Meter {
                 objects = crate::descriptor::host::OBJECT_TEXTURE_SLOTS.load(Ordering::Relaxed)
             );
             process_busy_line();
+            crate::census::line(frames);
             if let Some(host) = host() {
                 crate::nvapi::log_once(&host.device);
             }

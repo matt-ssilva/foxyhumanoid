@@ -82,6 +82,21 @@ def main(argv):
             print(f"  {name:4} {line_of(b) if b else 'none'}")
         if use:
             print(f"  all  {line_of(use)}")
+        if len(use) >= 4:
+            # The bins' mixes differ between runs (the view's phases fall on other
+            # windows): a line through all windows, ms against draws, read at
+            # fixed loads, compares runs at equal load.
+            xs = [r["draws"] for r in use]
+            ys = [r["ms"] for r in use]
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            sxx = sum((x - mx) ** 2 for x in xs)
+            if sxx > 0:
+                b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+                a = my - b * mx
+                res = statistics.pstdev([y - (a + b * x) for x, y in zip(xs, ys)])
+                at = lambda d: a + b * d
+                print(f"  fit  ms = {a:.1f} + {1000 * b:.2f}/k draws (residual sd {res:.1f}); "
+                      f"at 6k draws {at(6000):.1f} ms {1000 / at(6000):.2f} fps, at 12k {at(12000):.1f} ms {1000 / at(12000):.2f} fps")
 
 
 if __name__ == "__main__":
