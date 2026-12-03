@@ -2390,6 +2390,30 @@ fn scratch_wb() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_SCRATCH_WB").is_none_or(|v| v != "0"))
 }
 
+/// A scratch chunk in card memory the CPU maps (`VICTORY_CVV` with 2,
+/// [`crate::nvapi`]): shaders and indirect execution read the draws'
+/// constants and arguments at the card's speed instead of across the bus;
+/// the translating threads only write them. `None`: as before.
+fn scratch_cvv(host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    if !crate::nvapi::wanted(crate::nvapi::SCRATCH) {
+        return None;
+    }
+    crate::nvapi::upload_buffer(&host.device, size)
+}
+
+/// The fewest bytes of scratch chunks kept while no list holds them, in MiB
+/// (`VICTORY_SCRATCH_SPARE_MB`; 0 or unset: no floor). With the PC's memory
+/// short ([`crate::residency::limited_host_ram`]) the spare chunks are held to
+/// [`SPARE_MOST`], and a list that needs more makes new ones: on the 3600X
+/// (h4, 2026-12-03) a tenth of the translating threads' time went into making
+/// and mapping them.
+fn scratch_spare_floor() -> u64 {
+    static FLOOR: OnceLock<u64> = OnceLock::new();
+    *FLOOR.get_or_init(|| {
+        std::env::var("VICTORY_SCRATCH_SPARE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 20
+    })
+}
+
 /// A scratch chunk of `size` bytes: one kept ([`SPARE`]) or a new one.
 fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
     if scratch_pool()
@@ -2400,7 +2424,9 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
         ALIVE[5].fetch_add(1, Ordering::Relaxed);
         return Some(chunk);
     }
-    let (buffer, data) = if scratch_wb() {
+    let (buffer, data) = if let Some(made) = scratch_cvv(host, size) {
+        made
+    } else if scratch_wb() {
         host.writeback_upload_buffer(size).or_else(|| host.upload_buffer(size))?
     } else {
         host.upload_buffer(size)?
@@ -2432,7 +2458,7 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
                 let limit = if keep_freed() && !crate::residency::limited_host_ram() {
                     SPARE_KEPT
                 } else {
-                    SPARE_MOST
+                    SPARE_MOST.max(scratch_spare_floor())
                 };
                 spare.give(chunk, size, limit)
             } else {
@@ -8753,7 +8779,9 @@ impl HostList {
         let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         let len = len.max(1).next_multiple_of(256);
         if len > SCRATCH_CHUNK {
-            let (buffer, data) = if scratch_wb() {
+            let (buffer, data) = if let Some(made) = scratch_cvv(host, len) {
+                made
+            } else if scratch_wb() {
                 host.writeback_upload_buffer(len).or_else(|| host.upload_buffer(len))?
             } else {
                 host.upload_buffer(len)?
@@ -10959,6 +10987,39 @@ fn frame_times_line(intervals: &mut Vec<f32>) {
     intervals.clear();
 }
 
+/// The whole process's processor time since the last call, as processors
+/// kept busy, against the PC's logical processors: the line that tells a
+/// stage waiting for others from a processor that has none to give (on the
+/// 3600X the sum stayed at ~9.3 of 12 whatever a run changed, 2026-12-03).
+/// Also the layer's own NVAPI card-memory buffers ([`crate::nvapi`]).
+fn process_busy_line() {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    static LAST: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: our own process and four valid out pointers.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    let cpu = ticks(user) + ticks(kernel);
+    let now = std::time::Instant::now();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((then, before)) = *last {
+        let wall = now.duration_since(then).as_secs_f64();
+        if wall > 0.0 {
+            let busy = cpu.saturating_sub(before) as f64 / 1e7 / wall;
+            let logical = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
+            tracing::info!(
+                "process: {busy:.2} of {logical} logical processors busy; card-memory buffers by NVAPI (VICTORY_CVV): {} made {} MB, {} refused",
+                crate::nvapi::MADE[0].load(Ordering::Relaxed),
+                crate::nvapi::MADE[1].load(Ordering::Relaxed) >> 20,
+                crate::nvapi::REFUSED.load(Ordering::Relaxed)
+            );
+        }
+    }
+    *last = Some((now, cpu));
+}
+
 struct Meter {
     since: std::time::Instant,
     frames: u32,
@@ -11400,6 +11461,10 @@ impl Meter {
                 placed = crate::descriptor::host::PLACED_TEXTURE_SLOTS.load(Ordering::Relaxed),
                 objects = crate::descriptor::host::OBJECT_TEXTURE_SLOTS.load(Ordering::Relaxed)
             );
+            process_busy_line();
+            if let Some(host) = host() {
+                crate::nvapi::log_once(&host.device);
+            }
             #[cfg(feature = "diagnostics")]
             {
                 let put = [0, 1, 2, 3].map(|i| crate::shadow::PUT[i].swap(0, Ordering::Relaxed) as f64 / frames);
@@ -12129,6 +12194,11 @@ impl Host {
     /// mapping crosses the bus a few bytes at a time.
     pub(crate) fn mapped_card_buffer(&self, size: u64, written: bool) -> Option<(ID3D12Resource, *mut u8)> {
         if !self.mapped_card_memory() {
+            // Windows 10: NVAPI's card memory the CPU maps, for buffers the
+            // card only reads (`VICTORY_CVV` with 4).
+            if !written && crate::nvapi::wanted(crate::nvapi::MAPPED) {
+                return crate::nvapi::upload_buffer(&self.device, size);
+            }
             return None;
         }
         MADE[4].fetch_add(1, Ordering::Relaxed);

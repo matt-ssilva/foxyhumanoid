@@ -9,7 +9,7 @@ N windows of the scene (default 2) and averages the rest in two bins of draws a 
 standing view swings between ~7 and ~13 thousand: 'low' 5-9.5k, 'high' 11-15k), and in all: ms a frame and fps (with the spread of ms between windows, the run's own
 noise), draws and list calls a frame, translation microseconds per call and ms per frame (all
 threads), the submitting thread's busy ms, the title's wait at presents, the card's idle ms and
-busy share. Says whether the run ended by the playback (as it should), a GPU device removed or
+busy share, and the processors the whole process kept busy (h5 on). Says whether the run ended by the playback (as it should), a GPU device removed or
 an unhandled exception. ANSI colours are removed here.
 """
 import re
@@ -34,6 +34,10 @@ def rows_of(path):
         m = re.search(r"that thread worked ([\d.]+) ms.*?([\d.]+) ms at presents", line)
         if m:
             cur["sub"], cur["pres"] = float(m[1]), float(m[2])
+            continue
+        m = re.search(r"process: ([\d.]+) of \d+ logical processors busy", line)
+        if m and cur:
+            cur["cpu"] = float(m[1])
             continue
         m = re.search(r"card's clock per frame: nothing of ours queued ([\d.]+) ms \(the card about (\d+)% busy", line)
         if m:
@@ -60,7 +64,7 @@ def line_of(use):
     return (
         f"n={len(use)} {g('ms'):.1f} ms {1000 / g('ms'):.2f} fps (sd {spread:.1f}) draws {g('draws'):.0f} "
         f"calls {g('calls'):.0f} tr {1000 * g('tr') / max(g('calls'), 1):.2f} us/call {g('tr'):.0f} ms "
-        f"sub {g('sub'):.0f} pres {g('pres'):.0f} idle {g('idle'):.0f} busy {g('busy'):.0f}%"
+        f"sub {g('sub'):.0f} pres {g('pres'):.0f} idle {g('idle'):.0f} busy {g('busy'):.0f}% cpu {g('cpu'):.2f}"
     )
 
 

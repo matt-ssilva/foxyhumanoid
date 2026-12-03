@@ -2032,6 +2032,18 @@ fn view_stride_and_kind(view: &View) -> (Option<u32>, u32) {
     (Some(bytes), kind)
 }
 
+/// A per-slot table shaders read for every view, in card memory the CPU
+/// maps (`VICTORY_CVV` with 1, [`crate::nvapi`]): read at the card's speed
+/// instead of across the bus. `None`: the PC's memory, as before.
+fn cvv_table(host: &crate::host::Host, bytes: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    if !crate::nvapi::wanted(crate::nvapi::TABLES) {
+        return None;
+    }
+    let made = crate::nvapi::upload_buffer(&host.device, bytes);
+    tracing::info!(bytes, in_card_memory = made.is_some(), "per-slot view table (VICTORY_CVV=1)");
+    made
+}
+
 /// Packed [`victory_shader::emit::SLOT_STRIDES`] word for `view`.
 fn view_stride_word(view: &View) -> u32 {
     let (stride, kind) = view_stride_and_kind(view);
@@ -2483,7 +2495,7 @@ impl HostHeap {
         let strides = (!sampler)
             .then(|| {
                 let bytes = u64::from(victory_shader::emit::SLOT_STRIDES_COUNT) * 4;
-                let (buffer, data) = host.upload_buffer(bytes)?;
+                let (buffer, data) = cvv_table(host, bytes).or_else(|| host.upload_buffer(bytes))?;
                 // SAFETY: the buffer's whole mapping; a live buffer.
                 let gpu = unsafe {
                     std::ptr::write_bytes(data, 0, bytes as usize);
@@ -2496,7 +2508,7 @@ impl HostHeap {
         let bvt = (!sampler && victory_shader::emit::mirror())
             .then(|| {
                 let bytes = u64::from(victory_shader::emit::SLOT_STRIDES_COUNT) * 16;
-                let (buffer, data) = host.upload_buffer(bytes)?;
+                let (buffer, data) = cvv_table(host, bytes).or_else(|| host.upload_buffer(bytes))?;
                 // SAFETY: the buffer's whole mapping; a live buffer.
                 let gpu = unsafe {
                     std::ptr::write_bytes(data, 0, bytes as usize);

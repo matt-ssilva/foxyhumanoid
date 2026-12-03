@@ -51,19 +51,30 @@ pub(super) fn line(frames: f64) {
         mb(crate::shadow::ECHO[0].swap(0, std::sync::atomic::Ordering::Relaxed)),
         mb(crate::shadow::ECHO[1].swap(0, std::sync::atomic::Ordering::Relaxed)),
     );
+    // Of copies of write-combined title memory (which the title's CPU does
+    // not read): what card memory the CPU maps could take off the bus.
+    let wc = |way: usize| {
+        all.iter()
+            .filter(|((start, len), _)| crate::shadow::is_write_combined(*start, *len))
+            .map(|(_, m)| m.bytes[way])
+            .sum::<u64>()
+    };
     tracing::info!(
         "bytes of host copies over the bus per frame: {:.1} MB up ({:.1} of copies nothing was fetched from), {:.1} MB fetched \
-         ({:.1} of copies nothing was sent up to), {} copies; the most:",
+         ({:.1} of copies nothing was sent up to), {} copies; of write-combined title memory: {:.1} MB up, {:.1} MB fetched; the most:",
         mb(sum(UP)),
         mb(only(UP)),
         mb(sum(FETCHED)),
         mb(only(FETCHED)),
-        all.len()
+        all.len(),
+        mb(wc(UP)),
+        mb(wc(FETCHED))
     );
     for ((start, len), m) in all.into_iter().take(8) {
         let both = m.pieces[0].intersection(&m.pieces[1]).count();
         tracing::info!(
-            "  {start:#x}+{len:#x}: {:.2} MB up in {} different pieces, {:.2} MB fetched in {}, {both} of them both ways",
+            "  {start:#x}+{len:#x}{}: {:.2} MB up in {} different pieces, {:.2} MB fetched in {}, {both} of them both ways",
+            if crate::shadow::is_write_combined(start, len) { " (write-combined)" } else { "" },
             mb(m.bytes[0]),
             m.pieces[0].len(),
             mb(m.bytes[1]),

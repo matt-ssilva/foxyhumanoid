@@ -2085,6 +2085,20 @@ pub(crate) extern "system" fn create_heap(
         }
     };
     let visible = desc.flags & SHADER_VISIBLE != 0 && matches!(desc.kind, VIEWS_KIND | SAMPLERS);
+    // For placing title memory in card memory the CPU maps (`crate::nvapi`):
+    // the layer reads a shader-visible heap's records, so a heap in
+    // write-combined memory could not go there.
+    #[cfg(windows)]
+    if placed && visible {
+        tracing::info!(
+            kind = desc.kind,
+            count = desc.count,
+            start = format_args!("{start:#x}"),
+            size,
+            write_combined = crate::shadow::is_write_combined(start, size),
+            "title descriptor heap in title memory"
+        );
+    }
     let heap = Box::new(Heap {
         object: Object::new(&FUNCTIONS),
         desc,
