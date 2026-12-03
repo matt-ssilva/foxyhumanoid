@@ -61,18 +61,20 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 
 ## 3. Painel
 
+Atualizado em 2026-12-03 09:00, depois da madrugada de testes automáticos (R1–R17, `learnings.md` §1.2b).
+
 | Item | Estado | Próximo passo |
 |---|---|---|
-| **1.1** Unificar, testar, verificar | Código unificado (`main`, CI verde). h1 instalada no PC (SHA-256 `ebb1a537…` conferido). Run 1 (2026-12-03 02:31) **inválida**: a preparação pulou os pipelines por um `warm-done.txt` copiado do foxydillo (lição 19); já corrigido | T0 de novo: preparação ~1 h sem Skip, depois 4–5 min no trajeto da casa |
-| **1.2** Estado da arte no disclaimer | Feito: seção "State of the art / Estado da arte" no `DISCLAIMER.md` | Atualizar a cada marco de fps |
-| **1.3** Launcher com nome e versão | Feito: launcher 0.9.0 instalado (SHA-256 `11b5216a…` conferido); mostra "foxyhumanoid", build, commit, data, SHA-256 e a descrição da build (`foxyhumanoid-layer.txt`); `README.txt` do foxyhumanoid no lugar do do Foxhound | O Matt confere a janela ao abrir |
-| **2.1** Gaps (leitura fria) | v1 em `gaps.md`: contas até 30 fps, o que já está no código, ambiente, estruturais, processo, ordem de ataque | Reordenar com o log e o perfil da h1 |
-| **2.2** Referências | v1 em `references.md` (inclui a pesquisa que o Matt trouxe) | Ler a fundo vkd3d-proton e Xenia quando o C3 e o B1 chegarem |
-| **3.1** Medição basal | Protocolo em `measurement.md` §2 | T0 + T2 (ruído) |
-| **3.2** Testes manuais preparatórios | T0–T5 em `measurement.md` §3 | T0 e T1 |
-| **3.3** Fluxo automatizado | Desenho em `measurement.md` §5; a rota gravada e a reprodução já existem no código | Rota gravada (T3) + `--play` no launcher + agente Haiku |
-| **3.4** Ganhos e erros documentados | `learnings.md` semeado com o histórico do foxycat e do foxydillo | Uma linha por run |
-| **3.5** Aviso a cada +2 fps | Regra em `measurement.md` §6 | — |
+| **1.1** Unificar, testar, verificar | Feito: h1 roda a cena inteira; builds h2–h4 em cima dela; camada instalada = **h4** (`544d8f2`, `c57e8109…`) | — |
+| **1.2** Estado da arte no disclaimer | Feito | Atualizar com os números de hoje e a cada marco |
+| **1.3** Launcher com nome e versão | Feito: launcher 0.9.0 mostra build, commit, data, SHA-256 e descrição (conferido nas runs) | — |
+| **2.1** Gaps | v1 + §0 com o que a madrugada mudou | Fechar o travamento da d1; depois S1 (fila assíncrona) |
+| **2.2** Referências | v1 | — |
+| **3.1** Medição basal | **Feita** (carga "parado"): ~11,5–11,9 fps na fase baixa, ~9,2 na alta; placa 74–76 ms com a d1, 57–65 sem | Nsight uma vez por marco |
+| **3.2** Testes manuais | T0 feito (automático); rota gravada (`rota-casa.txt`, gravada a 3 fps: curta) | T1 (HAGS, plano de energia, driver) |
+| **3.3** Fluxo automatizado | **Funcionando**: launcher pelo uso do computador + `VICTORY_INPUT_PLAY` + `scripts/bench.py`; 17 runs na madrugada. O agente Haiku ainda não entrou (a mecânica rodou no modelo principal) | Agente Haiku para instalar/rodar/coletar; opção `--play` no launcher |
+| **3.4** Ganhos e erros | `learnings.md` com R1–R17, descartes e lições 16–29 | Uma linha por run |
+| **3.5** Aviso a cada +2 fps | **Disparado**: DLSS Performance +2,0 fps (R7, R10) | Teste humano do Matt |
 | **4.x** | Bloqueado até 30 fps | — |
 
 ### Decisões do Matt (2026-12-03)

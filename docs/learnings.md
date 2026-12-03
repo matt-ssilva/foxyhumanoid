@@ -67,6 +67,7 @@ iguais: ~3% (R1→R2). Critério de aceite: ≥ max(5%, 2× ruído) ≈ 6% no fp
 | R14 | h4 | R13 + `VICTORY_SUBMIT_FRAMES=2` | 73,8 / 13,54 | 100,2 / 9,99 | 54 | 58 | +4,7%: present 20→0 ms, placa 80→87%; repetir |
 | R15 | h4 | repete R14 | 79,3 / 12,61 | — | 58 | — | não se confirma (média ~+1%): `SUBMIT_FRAMES=2` não aceito |
 | R16 | h4 | DLSS **Balanced**, d1 desligada | 77,0 / 12,99 | 105,0 / 9,52 | 54 | 57-59 | = Performance: sem a d1 o limite é a CPU; Balanced dá imagem melhor de graça |
+| R17 | h4d (diag) | DLSS Performance + d1 ligada + `VICTORY_D3D12_DRED=light`, 4800 frames | — | — | — | — | sem travar: o travamento da d1 segue sem nome (uma tentativa só) |
 
 ### 1.3 Modelo de linha nova
 
@@ -165,3 +166,7 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
 27. **A chave de pipelines (`warm-done.txt`) não muda entre release e diagnóstico**, mas o cache do driver é por exe:
     a primeira run de um exe novo (como `foxyhumanoid-layer-diag.exe`) precisa renomear o `warm-done.txt` para a
     preparação compilar de novo (como na lição 19).
+28. **Rodadas agendadas podem chegar horas atrasadas** (as das 05:45 e 06:47 chegaram às 09:01): o laço automático
+    não pode depender só delas. Manter a sessão trabalhando enquanto houver run em andamento, ou agendar com folga.
+29. **O acesso de uso do computador expira após 2 horas sem uso**: um laço que para por mais tempo precisa da
+    aprovação do Matt de novo. Planejar as runs longas (preparação de ~1 h) sem pausas maiores que isso.
