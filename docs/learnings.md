@@ -69,6 +69,19 @@ iguais: ~3% (R1→R2). Critério de aceite: ≥ max(5%, 2× ruído) ≈ 6% no fp
 | R16 | h4 | DLSS **Balanced**, d1 desligada | 77,0 / 12,99 | 105,0 / 9,52 | 54 | 57-59 | = Performance: sem a d1 o limite é a CPU; Balanced dá imagem melhor de graça |
 | R17 | h4d (diag) | DLSS Performance + d1 ligada + `VICTORY_D3D12_DRED=light`, 4800 frames | — | — | — | — | sem travar: o travamento da d1 segue sem nome (uma tentativa só) |
 
+**Dia 2026-12-03 (h5/h6, depois da crítica do Matt: "só alterações baratas").** A partir daqui a comparação
+principal é a linha `fit` do `bench.py`: uma reta de ms contra desenhos por janela, lida a 6 mil e a 12 mil
+desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído dela entre runs iguais: ~1–3%.
+
+| Run | Build | O que muda | fit a 6k (ms / fps) | CPU do processo | Decisão |
+|---|---|---|---|---|---|
+| S1 | h5 | base (DLSS Performance, d1 desligada, perfil) | 79,4 / 12,60 | 8,9 de 12 | referência do dia (baixa 12,97 fps = R13) |
+| S2 | h5 | `VICTORY_CVV=1`: tabelas por slot (strides, BVT) na VRAM pelo NVAPI | 84,4 / 11,85 (resíduo 9,8) | 8,8 | **descartada**: tradução 6,94 → 7,25 µs/chamada; escrita espalhada de 4 B em memória combinada pela PCIe |
+| S3 | h5 | `VICTORY_CVV=2`: blocos de scratch na VRAM (só ~130 MB cabem sem ReBAR) | 80,0 / 12,50 | 8,9 | neutra (13.226 pedidos recusados por falta de espaço); reabrir só com o BAR inteiro |
+| S4 | h5 | `VICTORY_SCRATCH_SPARE_MB=512` | 82,5 / 12,12 | 8,9 | neutra/pior: a criação de blocos não era o que travava |
+| D1 | h5d (diag) | d1 ligada + DRED light + `VICTORY_SHADER_SAVE` | — | — | **travou aos ~90 s; DRED nomeou o comando** (§3, lição 33) |
+| C1 | h6 | `VICTORY_VIEW_CENSUS=1` (contadores; mede, não compara fps) | 92,2 / 10,85 | 8,9 | números da proposta 3 (lição 34) |
+
 ### 1.3 Modelo de linha nova
 
 ```
@@ -99,6 +112,8 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
 | `VICTORY_ONE_CACHE=1` no 3600X | R6: baixa +2%, alta −4% | dentro do ruído |
 | `VICTORY_SUBMIT_FRAMES=2` com DLSS (h4) | R14 +4,7%, R15 −2,5% contra R13 | não se confirma; o present cai a 0 ms, mas a carga varia demais entre runs |
 | `VICTORY_APU_ASYNC=1` (E2) | R9 = R7/R10 | funcionou (thread de áudio 79%→62%), mas o áudio não está no caminho crítico; fica desligado |
+| Ideia E (usar o DXIL original do contêiner) | 2.314 de 2.314 shaders salvos na run D1 têm o bitcode trocado por 4 bytes `NOBC`; nenhum tem RTS0 | o compilador do console removeu o bitcode (`__XBOX_FULL_PRECOMPILE_PROMISE`): não há original para usar nesta build do jogo |
+| `VICTORY_CVV=1` (tabelas por slot na VRAM) | S2: fit 11,85 contra 12,60 | escrever 4 B espalhados em memória combinada do outro lado da PCIe custa mais do que a GPU ganha lendo da VRAM |
 
 ## 3. Lições
 
@@ -130,10 +145,12 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
 14. **Runs com e sem `VICTORY_MIRROR_STATS=1` não comparam exato** [I]: os contadores custam CPU. Registrar
     sempre se estavam ligados.
 15. **Amostra de 2 não prova causa** (as quedas da d1): tratar como risco e proteger o padrão, sem concluir.
-16. **Conferir o requisito de plataforma antes de planejar uma frente.** Os caminhos de escrita direta na
-    memória da placa (`VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`, `VICTORY_SEND_BAR`) usam GPU upload heaps,
-    que pedem Resizable BAR e Windows 11 build 26080 ou mais nova: no Windows 10 do PC de teste eles não
-    existem (2026-12-03).
+16. **Conferir o requisito de plataforma antes de planejar uma frente — e conferir de novo antes de descartar.**
+    Os caminhos de escrita direta na memória da placa (`VICTORY_WINDOWS_BAR_MB`, `VICTORY_WC_BAR`,
+    `VICTORY_SEND_BAR`) usam GPU upload heaps, que pedem Windows 11 build 26080. **Corrigido no mesmo dia:** na
+    NVIDIA o NVAPI dá a mesma memória no Windows 10 (`NvAPI_D3D12_CreateCommittedResource` com
+    `NV_D3D12_RESOURCE_FLAG_CPUVISIBLE_VIDMEM`, R465+, só para buffers de upload; `crate::nvapi`, `VICTORY_CVV`).
+    O documento da NVIDIA que ensina isso estava listado em `references.md` e não tinha sido lido.
 17. **Procurar no código antes de propor.** São 499 interruptores `VICTORY_*`; a rota gravada e reproduzida
     (`VICTORY_INPUT_RECORD/PLAY`) e o agrupamento por L3 (`VICTORY_ONE_CACHE`) já existiam quando a automação
     e a afinidade de threads foram pensadas do zero (2026-12-03).
@@ -147,8 +164,12 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
 20. **A d1 troca CPU por GPU.** Sem DLSS, desligá-la tira ~10 ms de GPU por frame (constantes lidas por
     `rawBufferLoad` em vez do caminho de CBV) e põe ~7 ms na thread de envio: fps iguais (R2 × R5). Com DLSS, a
     GPU sobra e a d1 vale ~1 fps (R7 × R8). Medir as duas faixas antes de julgar uma mudança.
-21. **Nenhum estágio está saturado** (perfil da R5): tradução 61%, envio 49%, placa ~61 ms + ~21 ms ociosa,
-    thread principal do jogo 62%. O frame é uma cadeia de esperas: ganho num estágio só aparece se encurtar a cadeia.
+21. **~~Nenhum estágio está saturado~~ — errado: a CPU está saturada no total.** Cada thread isolada fica
+    abaixo de 100% (tradução 61%, envio 49%), mas a soma de CPU de todas as runs com perfil ficou presa em
+    548–570 s por minuto (~9,3 dos 12 processadores lógicos), fosse o fps 11,9 ou 13,9; as threads de tradução
+    ficam prontas 70% do tempo e rodam 56%. Num Zen 2 com SMT isso é a máquina cheia. Por isso os interruptores
+    davam ruído: o que um economizava, outra thread consumia. Somar a CPU do processo antes de dizer "cadeia de
+    esperas" (linha `process:` desde a h5).
 22. **A thread de áudio do jogo é a mais ocupada (79%)**, e um terço disso é o nosso Opus síncrono
     (`XApuEnqueueCommand`) mais o reverb. Daí a h3 (`VICTORY_APU_ASYNC`).
 23. **O launcher fica escondido depois que o jogo termina** e volta pela barra de tarefas; fechar pelo botão Close
@@ -170,3 +191,24 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     não pode depender só delas. Manter a sessão trabalhando enquanto houver run em andamento, ou agendar com folga.
 29. **O acesso de uso do computador expira após 2 horas sem uso**: um laço que para por mais tempo precisa da
     aprovação do Matt de novo. Planejar as runs longas (preparação de ~1 h) sem pausas maiores que isso.
+30. **Estudar a referência antes de girar interruptores.** A madrugada de 2026-12-03 rodou 17 runs de
+    interruptores que já existiam; o único ganho foi o DLSS (configuração). O Matt cobrou estudo. Regra: cada
+    frente abre com um doc curto (referência lida, números, critério) antes de código ou run.
+31. **O ReBAR não vale para o layer** (sonda do NVAPI na h5): só 224 MB de VRAM visível pela CPU, 186 MB
+    livres. Com o BAR inteiro seriam ~8 GB. Ou está desligado no BIOS, ou o driver da NVIDIA só o libera para
+    jogos da lista dele (perfil por exe). As frentes de VRAM mapeada ficam limitadas a isso até resolver.
+32. **Memória combinada do outro lado da PCIe é boa para escrita em sequência, ruim para escrita espalhada**
+    (S2): as tabelas por slot recebem gravações de 4 B por todo lado; na VRAM elas pioraram a tradução.
+33. **O travamento da d1 tem nome parcial** (D1, DRED): `victory host list 89`, comando 126 de 321, execução
+    indireta de malha, pipeline `[mesh b7a81f5b96f4ca93, pixel 43e24028d4a1faef]`, ~90 s depois de abrir (início
+    da cena, como todas as outras). O shader de malha não tem laço (todos os desvios vão para a frente): não é laço
+    sem fim. Ele lê CBVs de tabelas além do vão (slots ~773 mil e ~1,5 milhão, servidos pela BVT) e um SRV raiz,
+    que não tem verificação de limite. [I] Um CBV servido com valor errado no início da cena faz o shader ler o SRV
+    raiz fora do buffer: falha de página, que a NVIDIA reporta como `0x887A0006`. Desenho da correção na
+    proposta 3 (`docs/proposta-3-indirecao.md` §7).
+34. **Censo das tabelas frescas** (C1, h6): ~85 mil tabelas frescas por frame contra ~38 mil diretas; as
+    frescas começam espalhadas de 320 mil a 1,15 milhão no heap do jogo (o anel do jogo cobre esse trecho
+    inteiro), as diretas quase todas abaixo de 384 mil. ~1,9 milhão de slots de tabelas frescas lidos por frame
+    só para a chave do cache de tabelas. Descritores distintos: ~450 mil por janela de 12 frames e 1,6–3,7
+    milhões por minuto, quase todos constantes por desenho (detalhe por tipo na C2).
+

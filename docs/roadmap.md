@@ -61,20 +61,24 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 
 ## 3. Painel
 
-Atualizado em 2026-12-03 09:00, depois da madrugada de testes automáticos (R1–R17, `learnings.md` §1.2b).
+Atualizado em 2026-12-03 ~12:30, depois da cobrança do Matt (estudar a referência, parar de girar interruptores)
+e das runs S1–S4, D1, C1–C2 (`learnings.md` §1.2b, lições 30–34).
 
 | Item | Estado | Próximo passo |
 |---|---|---|
-| **1.1** Unificar, testar, verificar | Feito: h1 roda a cena inteira; builds h2–h4 em cima dela; camada instalada = **h4** (`544d8f2`, `c57e8109…`) | — |
-| **1.2** Estado da arte no disclaimer | Feito | Atualizar com os números de hoje e a cada marco |
-| **1.3** Launcher com nome e versão | Feito: launcher 0.9.0 mostra build, commit, data, SHA-256 e descrição (conferido nas runs) | — |
-| **2.1** Gaps | v1 + §0 com o que a madrugada mudou | Fechar o travamento da d1; depois S1 (fila assíncrona) |
-| **2.2** Referências | v1 | — |
-| **3.1** Medição basal | **Feita** (carga "parado"): ~11,5–11,9 fps na fase baixa, ~9,2 na alta; placa 74–76 ms com a d1, 57–65 sem | Nsight uma vez por marco |
-| **3.2** Testes manuais | T0 feito (automático); rota gravada (`rota-casa.txt`, gravada a 3 fps: curta) | T1 (HAGS, plano de energia, driver) |
-| **3.3** Fluxo automatizado | **Funcionando**: launcher pelo uso do computador + `VICTORY_INPUT_PLAY` + `scripts/bench.py`; 17 runs na madrugada. O agente Haiku ainda não entrou (a mecânica rodou no modelo principal) | Agente Haiku para instalar/rodar/coletar; opção `--play` no launcher |
-| **3.4** Ganhos e erros | `learnings.md` com R1–R17, descartes e lições 16–29 | Uma linha por run |
-| **3.5** Aviso a cada +2 fps | **Disparado**: DLSS Performance +2,0 fps (R7, R10) | Teste humano do Matt |
+| **1.1** Unificar, testar, verificar | Feito; camada instalada = **h6b** (`8902d8b`, só contadores a mais sobre a h5: sem interruptor, comporta-se como a h4) | — |
+| **1.2** Estado da arte no disclaimer | Feito | Atualizar a cada marco |
+| **1.3** Launcher com nome e versão | Feito | — |
+| **2.1** Gaps | v1 + §0; **corrigido hoje**: a CPU está saturada no total (lição 21); escrita direta na VRAM existe no Windows 10 pelo NVAPI (lição 16), mas o ReBAR não vale para o exe (lição 31) | Proposta 3 (`proposta-3-indirecao.md`) |
+| **2.2** Referências | v1 + NVAPI (CPU-visible vidmem), barreiras modernas (layouts válidos na fila de compute), Xenia/vkd3d-proton como precedentes da proposta 3 | — |
+| **Ideia E** | **Descartada com dado**: 2.314 de 2.314 shaders com o bitcode trocado por `NOBC` | — |
+| **Proposta 3** (indireção total) | Desenho escrito; F0 (censo) **feito**: views de recurso distintas ~2 mil por minuto; CBV e buffers placed churnam (centenas de milhares) | F1a (cache global de views, só host) → F1b (travamento da d1) → F1c (TVT + BVT de buffers, tradutor) |
+| **Travamento da d1** | **Nomeado pelo DRED** (lição 33): comando 126 da `victory host list 89`, malha sem laço, CBV de tabela além do vão + SRV raiz | Correção junto da F1b |
+| **Proposta 4** (VRAM pelo NVAPI) | Código na h5 (`VICTORY_CVV`); tabelas na VRAM pioram (S2), scratch neutro (S3) | Parada até o Matt dizer o que o "Resizable BAR" do painel da NVIDIA mostra |
+| **Proposta 5** (fila de compute) | Obstáculo contornável pelos layouts das barreiras modernas | Depois da F1c |
+| **3.1** Medição basal | Feita; régua do dia: `bench.py` linha `fit` (fps a 6 mil desenhos): **12,60** na h5 (DLSS Performance, d1 desligada) | — |
+| **3.3** Fluxo automatizado | Funcionando (S1–S4, D1, C1, C2 hoje); `scripts/setini.py` no PC escreve o ini de cada run | Agente Haiku só quando houver build para medir em série |
+| **3.5** Aviso a cada +2 fps | Último: DLSS Performance (configuração) | — |
 | **4.x** | Bloqueado até 30 fps | — |
 
 ### Decisões do Matt (2026-12-03)

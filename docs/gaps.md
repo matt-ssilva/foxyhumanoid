@@ -26,6 +26,19 @@ Convenção: [V] medido ou lido no código; [I] inferência; [?] não sei.
   cadeia (a placa ociosa esperando submissões, o S1 de fila assíncrona, submissões mais cedo), não de cortar CPU num
   ponto só. Por isso o S1 sobe na ordem, logo depois de fechar o travamento da d1.
 
+## 0b. O que o estudo do dia 2026-12-03 corrigiu
+
+- **A CPU está saturada no total** (~9,3 de 12 processadores lógicos em toda run, qualquer fps): a leitura
+  "cadeia de esperas" do §0 estava errada. 30 fps no 3600X pedem a camada a ~1/4 do custo de hoje.
+- **Escrita direta na VRAM existe no Windows 10** pelo NVAPI (`VICTORY_CVV`, h5). Mas o driver só mostra
+  224 MB visíveis pela CPU: o ReBAR não vale para o exe. Linhas de `VICTORY_WC_BAR`/`SEND_BAR` deixam de ser
+  "fora" e passam a "pendentes do ReBAR".
+- **A placa-mãe (A520) é PCIe 3.0**: os ~340 MB/frame em cada sentido do Nsight virariam ~10 GB/s a 30 fps,
+  o teto do slot. B1 deixa de ser opcional.
+- **S3 (Ideia E) descartado**: o bitcode original foi removido de todos os shaders (`NOBC`).
+- **C1/C2/C3 viram a proposta 3** (`proposta-3-indirecao.md`): o censo mostrou o caminho (views de recurso
+  num cache de ~2 mil; CBV e buffers placed pela BVT).
+
 ## 1. As contas até 30 fps
 
 30 fps = **33,3 ms por frame**. O frame só cai quando todas as faixas abaixo cabem nele; o jogo
