@@ -1780,6 +1780,22 @@ fn view_at(i: u32, generation: u32) -> Option<View> {
     }
 }
 
+/// What a slot's record words are, for counting (`crate::census`): 0 not a
+/// view record of ours (a sampler, a console descriptor, empty), 1 a view
+/// (shader resource, unordered access), 2 a constant buffer, 3 a view of
+/// memory without a resource object (placed).
+pub(crate) fn record_class(words: [u32; 3]) -> usize {
+    if words[0] != VIEW_TAG {
+        return 0;
+    }
+    match words[2] >> KIND_SHIFT {
+        0 => 1,
+        CONSTANT => 2,
+        PLACED => 3,
+        _ => 0,
+    }
+}
+
 /// The words of the record at `handle`, if they are a view's.
 pub(crate) fn record_at(handle: u64) -> Option<[u32; 3]> {
     if handle == 0 {

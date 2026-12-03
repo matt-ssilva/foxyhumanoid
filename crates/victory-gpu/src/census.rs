@@ -19,9 +19,13 @@ const SHARDS: usize = 16;
 /// 64 Ki slots a bucket; 32 buckets reach 2 Mi slots.
 const BUCKETS: usize = 32;
 
-static WINDOW: [Mutex<Option<HashSet<u64>>>; SHARDS] = [const { Mutex::new(None) }; SHARDS];
-static MINUTE: [Mutex<Option<HashSet<u64>>>; SHARDS] = [const { Mutex::new(None) }; SHARDS];
-static SLOTS: AtomicU64 = AtomicU64::new(0);
+/// Kinds of record ([`crate::descriptor::record_class`]).
+const CLASSES: usize = 4;
+const NAMES: [&str; CLASSES] = ["other (samplers, console records, empty)", "views", "constant buffers", "placed views"];
+type Sets = [Mutex<Option<HashSet<u64>>>; SHARDS];
+static WINDOW: [Sets; CLASSES] = [const { [const { Mutex::new(None) }; SHARDS] }; CLASSES];
+static MINUTE: [Sets; CLASSES] = [const { [const { Mutex::new(None) }; SHARDS] }; CLASSES];
+static SLOTS: [AtomicU64; CLASSES] = [const { AtomicU64::new(0) }; CLASSES];
 static FRESH_AT: [AtomicU64; BUCKETS] = [const { AtomicU64::new(0) }; BUCKETS];
 static DIRECT_AT: [AtomicU64; BUCKETS] = [const { AtomicU64::new(0) }; BUCKETS];
 static MINUTE_STARTED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
@@ -33,7 +37,8 @@ pub(crate) fn on() -> bool {
 
 /// A slot of a fresh table holds the record `words`.
 pub(crate) fn slot(words: [u32; 3]) {
-    SLOTS.fetch_add(1, Relaxed);
+    let class = crate::descriptor::record_class(words);
+    SLOTS[class].fetch_add(1, Relaxed);
     // FNV-1a over the three words, then a mix: the shard from the top bits.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for w in words {
@@ -42,8 +47,8 @@ pub(crate) fn slot(words: [u32; 3]) {
     h ^= h >> 29;
     h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     let shard = (h >> 60) as usize % SHARDS;
-    WINDOW[shard].lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(h);
-    MINUTE[shard].lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(h);
+    WINDOW[class][shard].lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(h);
+    MINUTE[class][shard].lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(h);
 }
 
 /// A draw's table starts at slot `index` of the title's heap.
@@ -52,7 +57,7 @@ pub(crate) fn table(index: u32, fresh: bool) {
     if fresh { &FRESH_AT[bucket] } else { &DIRECT_AT[bucket] }.fetch_add(1, Relaxed);
 }
 
-fn take(sets: &[Mutex<Option<HashSet<u64>>>; SHARDS]) -> usize {
+fn take(sets: &Sets) -> usize {
     sets.iter().map(|s| s.lock().unwrap_or_else(|e| e.into_inner()).take().map_or(0, |s| s.len())).sum()
 }
 
@@ -62,8 +67,14 @@ pub(crate) fn line(frames: f64) {
         return;
     }
     let frames = frames.max(1.0);
-    let slots = SLOTS.swap(0, Relaxed);
-    let distinct = take(&WINDOW);
+    let by_class = (0..CLASSES)
+        .map(|c| {
+            let slots = SLOTS[c].swap(0, Relaxed);
+            let distinct = take(&WINDOW[c]);
+            format!("{}: {:.0} slots, {distinct} different", NAMES[c], slots as f64 / frames)
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     let buckets = |at: &[AtomicU64; BUCKETS]| {
         at.iter()
             .enumerate()
@@ -75,13 +86,9 @@ pub(crate) fn line(frames: f64) {
             .join(" ")
     };
     tracing::info!(
-        "view census (VICTORY_VIEW_CENSUS) per frame: {:.0} slots of fresh tables, {} different descriptors in the window \
-         ({:.1} frames, {:.1}% of the slots); tables by where they start in the title's heap (per frame, 64 Ki slots), \
+        "view census (VICTORY_VIEW_CENSUS), slots of fresh tables per frame and different descriptors in the window of \
+         {frames:.1} frames: {by_class}; tables by where they start in the title's heap (per frame, 64 Ki slots), \
          fresh [{}], direct [{}]",
-        slots as f64 / frames,
-        distinct,
-        frames,
-        100.0 * distinct as f64 / (slots.max(1)) as f64,
         buckets(&FRESH_AT),
         buckets(&DIRECT_AT)
     );
@@ -89,7 +96,8 @@ pub(crate) fn line(frames: f64) {
     let now = std::time::Instant::now();
     match *started {
         Some(t) if now.duration_since(t).as_secs() >= 60 => {
-            tracing::info!("view census: {} different descriptors in fresh tables in the last minute", take(&MINUTE));
+            let minute = (0..CLASSES).map(|c| format!("{} {}", NAMES[c], take(&MINUTE[c]))).collect::<Vec<_>>().join(", ");
+            tracing::info!("view census: different descriptors in fresh tables in the last minute: {minute}");
             *started = Some(now);
         }
         None => *started = Some(now),
