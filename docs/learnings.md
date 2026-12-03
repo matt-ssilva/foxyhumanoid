@@ -102,6 +102,8 @@ depois de o mundo começar.
 | D9 | h8cd | `VICTORY_RELAY=0` | **não** (4 min de mundo) | — | **primeira pista forte: d1 × relay** |
 | P1 | h8c (release) | `VICTORY_RELAY=0` | **sim**, ~4,5 min depois de o mundo começar (sem breadcrumbs na release) | — | a D9 passou por sorte: o relay **não** é o gatilho; e sem ele o fps cai para ~6 |
 | MA1 | h8cd | `VICTORY_CARD_STEPS=0` | **sim**, mundo+65 s, mas **outro defeito**: falha de página em scratch de lista já liberado, depois de 1,15 s preparando uma submissão | — | sem os passos na placa os refreshes passam de 20 GB/s checados; caminho fora de uso, não informa sobre a d1 |
+| MC1 | h9d | `VICTORY_MIRROR_COPIED=0` (350 constant buffers por frame no caminho antigo, de ~134 mil) | não, mas só ~2 min de mundo (primeira run do build: o cache de pipelines recompila) | — | não conta |
+| MC2 | h9d | idem, com mais tempo de mundo | **sim**, mundo+50 s | malha 9bfc2a16c35cb95b, execução 76 (a mesma de antes) | as cópias do título **não** são a causa |
 
 ### 1.3 Modelo de linha nova
 
