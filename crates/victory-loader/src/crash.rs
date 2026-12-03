@@ -678,6 +678,15 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
             context.Rip = unsafe { (rsp as *const u64).read() };
             context.Rsp += 8;
         } else {
+            // A thread stopped anywhere (the profiler's samples) can be where
+            // its frame register does not hold its frame yet, or holds a
+            // value of its own: `RtlVirtualUnwind` would read the stack
+            // through it and fault on what is not mapped (h1 run of
+            // 2026-12-03, a read of 0x77178). Stop there instead.
+            // SAFETY: `entry` was found in `image`'s function table.
+            if !unsafe { frame_register_inside(entry.cast::<u32>().cast_const(), image, context, low, high) } {
+                break;
+            }
             let (mut data, mut frame) = (null_mut(), 0);
             // SAFETY: `entry` belongs to `image`; the context is our copy.
             unsafe {
@@ -698,6 +707,60 @@ pub(crate) fn unwind_into(context: CONTEXT, low: usize, high: usize, frames: &mu
         }
         frames.push(context.Rip);
     }
+}
+
+/// Whether the frame registers that the unwind data of `entry` (and the
+/// entries it is chained to) name lie inside the stack `low..high`, as
+/// `RtlVirtualUnwind` takes them to; true when none is named. `entry` points
+/// at an `IMAGE_RUNTIME_FUNCTION_ENTRY` of `image` (three RVAs: begin, end,
+/// unwind data); the unwind data starts with version and flags, the prolog's
+/// size, the count of codes, then the frame register (low 4 bits).
+///
+/// # Safety
+/// `entry` must come from `RtlLookupFunctionEntry` for `image`, a loaded image.
+unsafe fn frame_register_inside(entry: *const u32, image: u64, context: &CONTEXT, low: usize, high: usize) -> bool {
+    /// The flag of unwind data whose function goes on in another entry.
+    const CHAININFO: u8 = 0x4;
+    if image < 0x10000 {
+        return false;
+    }
+    let mut entry = entry;
+    for _ in 0..8 {
+        // SAFETY: the third RVA of a function table entry of `image`.
+        let data = image as usize + unsafe { entry.add(2).read_unaligned() } as usize;
+        // SAFETY: the unwind data of a loaded image: at least its 4-byte header.
+        let header = unsafe { (data as *const [u8; 4]).read_unaligned() };
+        let register = header[3] & 0xf;
+        if register != 0 {
+            let value = match register {
+                1 => context.Rcx,
+                2 => context.Rdx,
+                3 => context.Rbx,
+                5 => context.Rbp,
+                6 => context.Rsi,
+                7 => context.Rdi,
+                8 => context.R8,
+                9 => context.R9,
+                10 => context.R10,
+                11 => context.R11,
+                12 => context.R12,
+                13 => context.R13,
+                14 => context.R14,
+                15 => context.R15,
+                _ => context.Rsp,
+            } as usize;
+            if value < low || value >= high {
+                return false;
+            }
+        }
+        if (header[0] >> 3) & CHAININFO == 0 {
+            return true;
+        }
+        // The chained entry follows the codes, their count rounded up to even.
+        let codes = (usize::from(header[2]) + 1) & !1;
+        entry = (data + 4 + codes * 2) as *const u32;
+    }
+    true
 }
 
 /// `module+rva`, or the bare address.

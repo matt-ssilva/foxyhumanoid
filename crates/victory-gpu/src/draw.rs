@@ -4945,6 +4945,7 @@ impl State {
             let mut batch = TABLE_BATCH.with(|b| std::mem::take(&mut *b.borrow_mut()));
             batch.clear();
             let mirror_cbv = crate::descriptor::host::mirror_cbv();
+            let unnamed_null = crate::descriptor::host::unnamed_null();
             let mut last_copy: Option<std::sync::Arc<crate::shadow::Shadow>> = None;
             let mut last_refresh: Option<(usize, u64, u64)> = None;
             // The whole range: a shader may index past the entries its
@@ -4954,6 +4955,16 @@ impl State {
                 let index = first + k;
                 let used = group.entry(k);
                 let in_selected = used.is_none() && selected.binary_search(&k).ok().is_some();
+                // `VICTORY_UNNAMED_NULL=1`: an entry nothing names is a null.
+                if unnamed_null && used.is_none() && !in_selected {
+                    if crate::mirror_stats::on() {
+                        use crate::mirror_stats::{NONE, NULL, OTHER};
+                        crate::mirror_stats::made(NULL, OTHER);
+                        timed.class(NONE);
+                    }
+                    host.make_null_into(index, &mut batch);
+                    continue;
+                }
                 let epoch = list.epoch();
                 let tested_before = TESTED_DEPTH.get();
                 // A view this list has made before: its descriptor copied,

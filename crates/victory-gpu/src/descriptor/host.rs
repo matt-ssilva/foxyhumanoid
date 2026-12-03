@@ -137,6 +137,17 @@ pub(crate) fn mirror_cbv() -> bool {
     })
 }
 
+/// `VICTORY_UNNAMED_NULL=1` (off by default): of a table made afresh for a draw, the entries
+/// that no used-resource list of the draw's programs names, and that no shader picks by index
+/// (`selected`), get a null view instead of a copy of the title's (a list's view, or one made in
+/// the driver). The whole range is filled because a shader may index past the entries its list
+/// names (descriptor arrays): such a read now sees zeros. Fresh tables filled ~36-43 thousand of
+/// these per frame in foxydillo's counts (gaps.md C1).
+pub(crate) fn unnamed_null() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_UNNAMED_NULL").is_some_and(|v| v == "1"))
+}
+
 /// `VICTORY_MIRROR_CBV_EXCLUDE=1` (with `VICTORY_MIRROR_CBV=1`): a table's constant buffer
 /// is mirrored only where the pipeline's programs read it as a constant buffer and nothing
 /// else, and the fresh-table cache tells such reads apart (a diagnostic, off by default: it
