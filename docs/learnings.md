@@ -20,6 +20,7 @@ jogo espera no present por frame.
 | perf11 | 2026-12-01 | base fixa (`VICTORY_CARD_SPANS`, perfilador) | 104 ms | 9,6 | 7,03 | 72 | 26 | referência |
 | perf14 | 2026-12-01 | `VICTORY_READY_VIEWS` (`readable` uma vez por época da lista) | **95 ms** | **10,5** | 6,21 | 68 | 16 | aceita (entrou na perf16) |
 | perf16 + `SUBMIT_FRAMES=2` | 2026-12-02 | dois frames de envio em voo | 108 ms | 9,3 | 6,22 | 81–91 | 0 | `SUBMIT_FRAMES=2` descartado |
+| h1, run 1 | 2026-12-03 | foxycat perf16 + foxydillo d1 (`CBV_PC=0`) | ~300 ms | ~3,3 | — | — | — | **inválida**: pipelines não compilados (lição 19); cena escura |
 | **h1** | — | foxycat perf16 + foxydillo d1 (`CBV_PC=0`) | — | — | — | — | — | critério: sem travar e ≤ 95 ms (alvo ≤ 88 ms) |
 
 Logs de referência no PC (pasta de logs do foxycat): perf11 = `foxhound-20261201-193438.log`,
@@ -105,3 +106,8 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     e a afinidade de threads foram pensadas do zero (2026-12-03).
 18. **O que está instalado tem de dizer o que é.** Até 2026-12-03 a instalação do foxyhumanoid tinha o
     `README.txt` do Foxhound e nenhuma descrição da build; agora o launcher lê `foxyhumanoid-layer.txt`.
+19. **Nunca copiar `cache\pipelines\warm-done.txt` de outra instalação.** A preparação marca ali o que já
+    compilou, com uma impressão que não inclui o exe; o cache do driver da NVIDIA é por exe. Copiado do
+    foxydillo, ele fez a primeira run da h1 pular os 83.584 pipelines ("83584 made before, 0 to make"): o
+    jogo compilou tudo na hora, a ~3,3 fps, com a cena escura (2026-12-03, log `foxyhumanoid-20261203-023153`).
+    O arquivo foi renomeado para `warm-done-foxydillo.txt`, e a próxima preparação compila tudo.

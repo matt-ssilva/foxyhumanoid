@@ -154,7 +154,10 @@ abrir a fila assíncrona (S1, S2) e cortar o barramento (B1), no hardware que ex
    `foxyhumanoid-layer.txt`, gerado por `scripts/layer-txt.sh` na instalação de cada build.
 4. **Nenhum teste dos scripts de análise.** Se o formato de uma linha do log mudar, `log-bins.py`
    e `log-perf.py` falham calados. *Ação:* testes com um trecho de log de referência no CI.
-5. **Uma preparação de ~1 h por mudança de tradutor.** *Ação:* juntar C2, C3 e o que vier do S3
+5. **A preparação confia num arquivo que não sabe de qual exe ele é** (`warm-done.txt`, lição 19 do
+   `learnings.md`). *Ação:* pôr o nome do exe na impressão do arquivo, junto da próxima mudança que já
+   exija uma preparação, para não custar uma hora a mais.
+6. **Uma preparação de ~1 h por mudança de tradutor.** *Ação:* juntar C2, C3 e o que vier do S3
    numa preparação só, e rodá-la à noite.
 
 ---

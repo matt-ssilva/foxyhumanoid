@@ -63,7 +63,7 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 
 | Item | Estado | Próximo passo |
 |---|---|---|
-| **1.1** Unificar, testar, verificar | Código unificado (`main`, CI verde). h1 instalada no PC (SHA-256 `ebb1a537…` conferido); **a pasta de logs está vazia: ainda sem run** | T0: run da h1 (preparação ~1 h sem Skip, depois 4–5 min no trajeto da casa) |
+| **1.1** Unificar, testar, verificar | Código unificado (`main`, CI verde). h1 instalada no PC (SHA-256 `ebb1a537…` conferido). Run 1 (2026-12-03 02:31) **inválida**: a preparação pulou os pipelines por um `warm-done.txt` copiado do foxydillo (lição 19); já corrigido | T0 de novo: preparação ~1 h sem Skip, depois 4–5 min no trajeto da casa |
 | **1.2** Estado da arte no disclaimer | Feito: seção "State of the art / Estado da arte" no `DISCLAIMER.md` | Atualizar a cada marco de fps |
 | **1.3** Launcher com nome e versão | Feito: launcher 0.9.0 instalado (SHA-256 `11b5216a…` conferido); mostra "foxyhumanoid", build, commit, data, SHA-256 e a descrição da build (`foxyhumanoid-layer.txt`); `README.txt` do foxyhumanoid no lugar do do Foxhound | O Matt confere a janela ao abrir |
 | **2.1** Gaps (leitura fria) | v1 em `gaps.md`: contas até 30 fps, o que já está no código, ambiente, estruturais, processo, ordem de ataque | Reordenar com o log e o perfil da h1 |
