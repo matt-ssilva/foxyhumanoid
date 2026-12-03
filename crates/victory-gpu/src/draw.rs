@@ -5124,7 +5124,13 @@ impl State {
                                 _ => crate::shadow::find(address, u64::from(size).max(1)),
                             };
                             match found {
-                                Some(shadow) if host.mirror_constant(index, &shadow, address, size, &mut batch) => {
+                                Some(shadow)
+                                    if if crate::descriptor::host::mirror_cbv_view() {
+                                        host.mirror_constant_view(index, &shadow, address, size, &mut batch)
+                                    } else {
+                                        host.mirror_constant(index, &shadow, address, size, &mut batch)
+                                    } =>
+                                {
                                     // Whole blocks of 64 KiB, as a root view's: most of a
                                     // table's constant buffers lie in one or two, and
                                     // the copy takes only what changed in them.

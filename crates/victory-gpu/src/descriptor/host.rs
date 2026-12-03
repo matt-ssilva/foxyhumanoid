@@ -4590,6 +4590,38 @@ impl HostHeap {
         true
     }
 
+    /// [`HostHeap::mirror_constant`] with a constant buffer view of the host copy itself, in
+    /// place of the copy's entry in `SLOT_BVT` (`VICTORY_MIRROR_CBV_VIEW=1`, a diagnostic):
+    /// the draw reads the same bytes the d1 gives it, the way it reads any constant buffer.
+    /// Only where the bytes begin on 256 bytes of the copy (a view's address must); whether
+    /// it was made so.
+    pub(crate) fn mirror_constant_view(
+        &self,
+        index: u32,
+        shadow: &std::sync::Arc<crate::shadow::Shadow>,
+        address: u64,
+        size: u32,
+        batch: &mut TableBatch,
+    ) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if size == 0 || (!shadow.carded() && !mirror_pc()) {
+            return false;
+        }
+        let at = shadow.offset(address);
+        if at % 256 != 0 || at + u64::from(constant_bytes(size)) > shadow.width() {
+            MIRROR_VIEW_COUNTS[1].fetch_add(1, Relaxed);
+            return false;
+        }
+        let Some((host, holds)) = constant_host_and_holds() else { return false };
+        // SAFETY: a live buffer.
+        let buffer_gpu = unsafe { shadow.buffer.GetGPUVirtualAddress() };
+        if let Some(old) = self.write_constant_slot(host, &shadow.buffer, buffer_gpu, holds.then_some(&shadow.buffer), (index, buffer_gpu + at, size)) {
+            batch.retired.push(old);
+        }
+        MIRROR_VIEW_COUNTS[0].fetch_add(1, Relaxed);
+        true
+    }
+
     /// The shader-visible handle of slot `index`.
     pub(crate) fn gpu_handle(&self, index: u32) -> D3D12_GPU_DESCRIPTOR_HANDLE {
         // SAFETY: a live shader-visible heap.
@@ -8303,7 +8335,8 @@ pub(crate) fn list_views_line(frames: f64) -> String {
         "views in lists' tables per frame: {made:.0} made, {copied:.0} copied ({kept:.0} of those made in an earlier piece of the list, VICTORY_LIST_VIEWS_KEEP={}); a thread's views started over {over:.1} times; \
          texture views kept across recordings (VICTORY_VIEW_CACHE={}): {hit:.0} used, {stale:.1} stale, {put:.1} made, all started over {cleared:.2} times; \
          constant buffers of young copies left to the old path (VICTORY_MIRROR_YOUNG={}): {:.1}; \
-         of memory title copies wrote (VICTORY_MIRROR_COPIED=0: {}): {:.0} ({} pieces of 256 bytes known, {} copies too long to note)",
+         of memory title copies wrote (VICTORY_MIRROR_COPIED=0: {}): {:.0} ({} pieces of 256 bytes known, {} copies too long to note); \
+         views over host copies (VICTORY_MIRROR_CBV_VIEW={}): {:.0}, not on 256 bytes {:.0}",
         keep_recordings(),
         u8::from(view_cache()),
         mirror_young(),
@@ -8312,6 +8345,9 @@ pub(crate) fn list_views_line(frames: f64) -> String {
         MIRROR_COPIED_COUNTS[2].swap(0, Relaxed) as f64 / frames,
         MIRROR_COPIED_COUNTS[0].load(Relaxed),
         MIRROR_COPIED_COUNTS[1].load(Relaxed),
+        u8::from(mirror_cbv_view()),
+        MIRROR_VIEW_COUNTS[0].swap(0, Relaxed) as f64 / frames,
+        MIRROR_VIEW_COUNTS[1].swap(0, Relaxed) as f64 / frames,
     )
 }
 
@@ -8410,6 +8446,19 @@ fn mirror_young() -> u64 {
     static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *N.get_or_init(|| std::env::var("VICTORY_MIRROR_YOUNG").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
 }
+
+/// `VICTORY_MIRROR_CBV_VIEW=1` (with the d1, a diagnostic): the d1's constant buffers are shown
+/// by a constant buffer view of the host copy ([`HostHeap::mirror_constant_view`]), not by the
+/// copy's entry in `SLOT_BVT`: the same bytes, read without the programs' path through that
+/// table. Proposal 3, F1b: whether what stops the card is the bytes the d1 gives or that path.
+pub(crate) fn mirror_cbv_view() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| mirror_cbv() && std::env::var_os("VICTORY_MIRROR_CBV_VIEW").is_some_and(|v| v == "1"))
+}
+
+/// Of [`mirror_cbv_view`]: views made over host copies; constant buffers not on 256 bytes of
+/// theirs (left to the old path).
+pub(crate) static MIRROR_VIEW_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Constant buffers the d1 left to the old path for a young copy ([`mirror_young`]).
 pub(crate) static MIRROR_YOUNG_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
