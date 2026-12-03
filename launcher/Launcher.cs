@@ -539,8 +539,10 @@ namespace Foxyhumanoid
             "VICTORY_AMBIENT_SPECULAR=1", "VICTORY_EARLY_DEPTH=1", "VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298",
             "VICTORY_PIPELINE_BOOK=1",
             // foxyhumanoid: idea D's d1 on (constant buffers of fresh tables read from host copies: frame
-            // -12 %, the submitting thread -15 % in foxydillo's run 2), and the card's own clocks in the log.
-            "VICTORY_MIRROR=1", "VICTORY_MIRROR_CBV=1", "VICTORY_CARD_SPANS=1",
+            // -12 %, the submitting thread -15 % in foxydillo's run 2), only from copies on the card: with
+            // copies in the PC's memory too the card hung ~100 s in, twice in two runs (0x887A0006); and the
+            // card's own clocks in the log.
+            "VICTORY_MIRROR=1", "VICTORY_MIRROR_CBV=1", "VICTORY_MIRROR_CBV_PC=0", "VICTORY_CARD_SPANS=1",
         };
 
         // Switches that do not change a shader's translation: left out of the stamp that decides
