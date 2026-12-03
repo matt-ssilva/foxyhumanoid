@@ -108,6 +108,8 @@ depois de o mundo começar.
 | MD2 | h10d | `VICTORY_MIRROR_CBV_FOR=dispatches` | não (~6 min) | — | — |
 | MD3 | h10d | `draws` de novo | não (~6 min) | — | — |
 | MD4 | h10d | `draws` de novo | **sim**, mundo+29 s | malha 9bfc2a16c35cb95b, execução 73 | MD1/MD3 passaram por sorte: o defeito está nas constantes do próprio draw de malha |
+| MV1 | h11d | `VICTORY_MIRROR_CBV_VIEW=1` (bytes da d1 por uma view comum da cópia) | não | — | não decide: só ~900 de ~15 mil constant buffers por frame começam em 256 bytes da cópia |
+| MW1 | h12d | `VICTORY_MIRROR_WRITTEN=0` | não | — | não decide: 14,4 mil de 14,4 mil candidatos moram em cópias que shaders escrevem (sobram 18 por frame) |
 
 ### 1.3 Modelo de linha nova
 
