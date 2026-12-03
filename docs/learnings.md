@@ -81,6 +81,26 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | S4 | h5 | `VICTORY_SCRATCH_SPARE_MB=512` | 82,5 / 12,12 | 8,9 | neutra/pior: a criação de blocos não era o que travava |
 | D1 | h5d (diag) | d1 ligada + DRED light + `VICTORY_SHADER_SAVE` | — | — | **travou aos ~90 s; DRED nomeou o comando** (§3, lição 33) |
 | C1 | h6 | `VICTORY_VIEW_CENSUS=1` (contadores; mede, não compara fps) | 92,2 / 10,85 | 8,9 | números da proposta 3 (lição 34) |
+| C2 | h6b | censo por tipo de registro | — | — | views de recurso ~2.100 distintas/minuto; CBV e placed churnam (proposta 3 §5) |
+| V1 | h7 | `VICTORY_VIEW_CACHE=1` (F1a: views de textura guardadas entre gravações) | 87,8 / 11,39 | 8,8 | **não mede o que queria**: o cache acerta (~5.400 usos/frame, 0 velhas) mas as views feitas só caem de ~21,7 mil para ~20 mil por frame: o grosso são views de buffer em memória do jogo (placed), que não cabem em cache; e a run teve 15% das threads de tradução no kernel criando blocos de scratch (ruído do commit, lição 36). Fica desligado |
+
+**Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
+`VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
+indireta de malha (`kind 10`) que lê CBVs de duas tabelas frescas além do vão (user data 9 e 10), 34–54 s
+depois de o mundo começar.
+
+| Run | Build | d1 ligada + | Travou? | Onde | Leitura |
+|---|---|---|---|---|---|
+| D1 | h5d | — | sim | `[mesh b7a81f5b96f4ca93, pixel 43e24028d4a1faef]`, execução indireta 75 | — |
+| D2 | h8d | `VICTORY_MIRROR_YOUNG=4` (não serve cópia com menos de 4 frames) | sim | a mesma | nenhuma cópia jovem foi pulada: hipótese das cópias novas **falsa** |
+| D3 | h8bd | `VICTORY_MIRROR_SKIP=b7a81f5b96f4ca93,43e24028d4a1faef` | não | — | inconclusivo (uma run) |
+| D4 | h8bd | — (controle) | sim | `[mesh 94172d16747ed84e, pixel 6227ed697ccd4b95]`, execução 68 | é uma família de desenhos, não um só |
+| D5 | h8cd | `VICTORY_MIRROR_EXACT=1` (só os bytes do CBV, não blocos de 64 KiB) | não | — | — |
+| D6 | h8cd | `VICTORY_MIRROR_EXACT=1` | sim | execução 75 | EXACT **não resolve** |
+| D7 | h8cd | `VICTORY_RELAY_COPY=0` | sim | `[mesh 9bfc2a16c35cb95b, …]`, execução 76 | a fila de cópia do relay não é |
+| D8 | h8cd | `VICTORY_MIRROR_CBV_EXCLUDE=1` (d1b) | sim | `[mesh ea2eadde55090b27, …]`, execução 109 | a exclusão da d1b não resolve |
+| D9 | h8cd | `VICTORY_RELAY=0` | **não** (4 min de mundo) | — | **primeira pista forte: d1 × relay** |
+| P1 | h8c (release) | `VICTORY_RELAY=0` | não | — | mas **~6 fps**: desligar o relay não é solução |
 
 ### 1.3 Modelo de linha nova
 
@@ -211,4 +231,17 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     inteiro), as diretas quase todas abaixo de 384 mil. ~1,9 milhão de slots de tabelas frescas lidos por frame
     só para a chave do cache de tabelas. Descritores distintos: ~450 mil por janela de 12 frames e 1,6–3,7
     milhões por minuto, quase todos constantes por desenho (detalhe por tipo na C2).
+35. **O travamento da d1 é d1 × relay** (D1–D9, P1). Com `VICTORY_RELAY=0` a d1 não travou; com o relay, travou
+    em 6 de 8 runs de diagnóstico, sempre numa execução indireta de malha que lê constantes de tabelas frescas.
+    Nenhum shader da família tem laço e o DRED não viu falha de página: o mais provável é dado errado (matriz,
+    contagem) fazendo a GPU trabalhar por segundos. [I] Mecanismo candidato, no código: o relay mescla bytes que
+    os voos escreveram na placa (`Shadow::card_merge_relay`) dentro da faixa que o voo declarou, e o comentário
+    dele assume que "nenhum refresh escreve" ali; os passes de skinning declaram o heap inteiro de 174 MB, onde
+    fica o anel de constantes do jogo, e a d1 faz refresh justamente dessas constantes. Sem a d1, as constantes
+    vão copiadas por desenho para o scratch e nunca passam pela cópia do host. Correção: ensinar ao relay os
+    refreshes da d1 (ou servir pela BVT só cópias fora de faixa declarada em voo). Vale também para a F1c.
+36. **O custo de criar blocos de scratch varia de run para run** (win32u 4,6% na S4, 6,2% na S1, 15,1% na V1,
+    12,6% na R16 das threads de tradução): depende de quanto commit sobra no PC naquela hora. É ruído de ±5% que
+    esconde efeitos pequenos; comparar só com várias runs ou tirar o ruído antes (pool que não encolhe).
+37. **Desligar o relay derruba o fps para ~6** (P1): ele é o que tira as buscas de volta do caminho crítico.
 
