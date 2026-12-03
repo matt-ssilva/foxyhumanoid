@@ -100,7 +100,7 @@ depois de o mundo começar.
 | D7 | h8cd | `VICTORY_RELAY_COPY=0` | sim | `[mesh 9bfc2a16c35cb95b, …]`, execução 76 | a fila de cópia do relay não é |
 | D8 | h8cd | `VICTORY_MIRROR_CBV_EXCLUDE=1` (d1b) | sim | `[mesh ea2eadde55090b27, …]`, execução 109 | a exclusão da d1b não resolve |
 | D9 | h8cd | `VICTORY_RELAY=0` | **não** (4 min de mundo) | — | **primeira pista forte: d1 × relay** |
-| P1 | h8c (release) | `VICTORY_RELAY=0` | não | — | mas **~6 fps**: desligar o relay não é solução |
+| P1 | h8c (release) | `VICTORY_RELAY=0` | **sim**, ~4,5 min depois de o mundo começar (sem breadcrumbs na release) | — | a D9 passou por sorte: o relay **não** é o gatilho; e sem ele o fps cai para ~6 |
 
 ### 1.3 Modelo de linha nova
 
@@ -231,15 +231,16 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     inteiro), as diretas quase todas abaixo de 384 mil. ~1,9 milhão de slots de tabelas frescas lidos por frame
     só para a chave do cache de tabelas. Descritores distintos: ~450 mil por janela de 12 frames e 1,6–3,7
     milhões por minuto, quase todos constantes por desenho (detalhe por tipo na C2).
-35. **O travamento da d1 é d1 × relay** (D1–D9, P1). Com `VICTORY_RELAY=0` a d1 não travou; com o relay, travou
-    em 6 de 8 runs de diagnóstico, sempre numa execução indireta de malha que lê constantes de tabelas frescas.
-    Nenhum shader da família tem laço e o DRED não viu falha de página: o mais provável é dado errado (matriz,
-    contagem) fazendo a GPU trabalhar por segundos. [I] Mecanismo candidato, no código: o relay mescla bytes que
-    os voos escreveram na placa (`Shadow::card_merge_relay`) dentro da faixa que o voo declarou, e o comentário
-    dele assume que "nenhum refresh escreve" ali; os passes de skinning declaram o heap inteiro de 174 MB, onde
-    fica o anel de constantes do jogo, e a d1 faz refresh justamente dessas constantes. Sem a d1, as constantes
-    vão copiadas por desenho para o scratch e nunca passam pela cópia do host. Correção: ensinar ao relay os
-    refreshes da d1 (ou servir pela BVT só cópias fora de faixa declarada em voo). Vale também para a F1c.
+35. **O travamento da d1 continua sem causa** (D1–D9, P1). Com a d1 ligada travou em 7 de 10 runs (inclusive com
+    `VICTORY_RELAY=0` na P1, ~4,5 min de mundo); toda variante testada passou no máximo uma vez, então nenhuma
+    resolve: cópias jovens, refresh exato, fila de cópia do relay, exclusão d1b, relay desligado. Sem a d1: 0
+    travamentos em ~14 runs. O padrão é sempre o mesmo: execução indireta de malha que lê constantes de tabelas
+    frescas, sem laço no shader e sem falha de página (dado errado fazendo a GPU trabalhar por segundos). Com uma
+    taxa de ~70% por run, uma variante só "passa" com 4 runs seguidas sem travar (chance de sorte ~1%); uma run
+    limpa não prova nada (lição aprendida duas vezes hoje: D5 e D9). Diferença que resta explicar: sem a d1 as
+    constantes vão para o scratch da própria lista (cópia privada, `Step::Fill`); com a d1 elas são lidas da cópia
+    do host, **compartilhada** entre listas e submissões e atualizada por cópias na fila da GPU. Uma corrida de
+    escrita depois de leitura nessa cópia compartilhada é a suspeita principal.
 36. **O custo de criar blocos de scratch varia de run para run** (win32u 4,6% na S4, 6,2% na S1, 15,1% na V1,
     12,6% na R16 das threads de tradução): depende de quanto commit sobra no PC naquela hora. É ruído de ±5% que
     esconde efeitos pequenos; comparar só com várias runs ou tirar o ruído antes (pool que não encolhe).
