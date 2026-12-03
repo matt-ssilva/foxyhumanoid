@@ -137,6 +137,15 @@ pub(crate) fn mirror_cbv() -> bool {
     })
 }
 
+/// `VICTORY_MIRROR_CBV_EXCLUDE=1` (with `VICTORY_MIRROR_CBV=1`): a table's constant buffer
+/// is mirrored only where the pipeline's programs read it as a constant buffer and nothing
+/// else, and the fresh-table cache tells such reads apart (a diagnostic, off by default: it
+/// kept ~45 % fewer tables found made before and made ~25 % more of them, d1b).
+pub(crate) fn mirror_exclude() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| mirror_cbv() && std::env::var_os("VICTORY_MIRROR_CBV_EXCLUDE").is_some_and(|v| v == "1"))
+}
+
 /// `VICTORY_MIRROR_CBV_PC=0`: a constant buffer in a host copy that lies in
 /// upload memory (not on the card) is made as before (a diagnostic; on by
 /// default).

@@ -4846,7 +4846,7 @@ impl State {
                 // (With `VICTORY_MIRROR_CBV=1` also how the pipeline reads the entries: a
                 // table whose constant buffers one pipeline's programs read from a
                 // host copy only is not that of another that reads them as raw bytes.)
-                let by_reads = if crate::descriptor::host::mirror_cbv() { group.mirror_key } else { 0 };
+                let by_reads = if crate::descriptor::host::mirror_exclude() { group.mirror_key } else { 0 };
                 (table, n, h.0 ^ by_reads)
             };
             // Who reads of it, and as what, as far as [`readable`] goes by it.
@@ -5041,8 +5041,9 @@ impl State {
                         // Only what the programs read as a constant buffer and nothing
                         // else: no twin (raw bytes by vector loads) and no view of its own
                         // for another read of the slot.
-                        let reads_only_as_constant = used.is_some_and(|u| u.kind == ResourceType::Cbv)
-                            && group.raw_read.binary_search(&k).is_err();
+                        let reads_only_as_constant = !crate::descriptor::host::mirror_exclude()
+                            || (used.is_some_and(|u| u.kind == ResourceType::Cbv)
+                                && group.raw_read.binary_search(&k).is_err());
                         if mirror_cbv && !reads_only_as_constant && crate::mirror_stats::on() {
                             crate::mirror_stats::mirrored(3);
                         }
