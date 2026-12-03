@@ -25,8 +25,9 @@ Windows 10 19045.
 
 Ponto de partida [V]: **~10 fps** (95–105 ms por frame na perf14/perf16; ~113 ms com a d1 na carga do
 foxydillo). Só a GPU leva 54–72 ms por frame e a tradução de listas gasta ~430 ms de CPU por frame
-em 5 threads. Para 30 fps, **os dois lados precisam cair para menos de um terço** (contas em
-[`gaps.md`](gaps.md) §1). Marcos intermediários: **12 → 15 → 20 → 25 → 30 fps**.
+em 5 threads. Para 30 fps, **a GPU precisa cair 45–58%, a thread de envio ~57% e a tradução ~65%,
+ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: **12 → 15 → 20 → 25 →
+30 fps**.
 
 ---
 
@@ -50,8 +51,8 @@ em 5 threads. Para 30 fps, **os dois lados precisam cair para menos de um terço
    tradução e ~55–65 min de pipelines no PC. Juntar todas as mudanças de tradutor numa preparação só.
 9. **Operação no PC**: editar o `launcher.ini` só com o launcher fechado (ele regrava o arquivo ao clicar
    Play e ao fechar); conferir o SHA-256 de todo exe copiado (o launcher mostra o hash e a primeira
-   linha de cada log o registra); não gravar o input do Matt; não mexer nas instalações do foxycat e
-   do foxydillo.
+   linha de cada log o registra); não gravar o input do Matt sem o aval dele (a rota de referência
+   depende disso); não mexer nas instalações do foxycat e do foxydillo.
 10. **Repositório público**: nada proprietário (`docs/asset-policy.md`); sem README, por decisão do
     Matt; perguntar antes de publicar qualquer coisa derivada do GDK.
 
@@ -118,9 +119,9 @@ problema, o que tirar de cada um e as restrições de licença.
 com o ruído conhecido (duas runs iguais).
 **3.2 Testes manuais preparatórios**: os que o Matt roda antes da automação (configuração do Windows,
 repetibilidade, A/B de interruptores já existentes).
-**3.3 Fluxo automatizado**: modo bancada no layer (entrada sintética, saída sozinha, resumo em arquivo)
-e um agente simples (modelo Haiku) que instala, roda, coleta, compara e registra; o modelo principal
-decide e programa.
+**3.3 Fluxo automatizado**: a rota gravada reproduzida pelo layer (`VICTORY_INPUT_PLAY`, que já existe
+e termina a run sozinha), uma run começada sem clique e um resumo por run; um agente simples (modelo
+Haiku) instala, roda, coleta, compara e registra; o modelo principal decide e programa.
 **3.4 Documentação de ganhos e erros** no `learnings.md`, lida como contexto antes de cada mudança.
 **3.5 Aviso a cada +2 fps** para o teste humano.
 
