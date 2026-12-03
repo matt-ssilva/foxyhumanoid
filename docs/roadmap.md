@@ -61,19 +61,19 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 
 ## 3. Painel
 
-Atualizado em 2026-12-03 ~12:30, depois da cobrança do Matt (estudar a referência, parar de girar interruptores)
-e das runs S1–S4, D1, C1–C2 (`learnings.md` §1.2b, lições 30–34).
+Atualizado em 2026-12-03 ~18:00, depois da bisseção do travamento da d1 (runs D1–D9, P1, MA1, MC1–MC2, MD1–MD4,
+MV1, MW1, MS1–MS6; `learnings.md` lições 35–38, `proposta-3-indirecao.md` §8b).
 
 | Item | Estado | Próximo passo |
 |---|---|---|
-| **1.1** Unificar, testar, verificar | Feito; camada instalada = **h6b** (`8902d8b`, só contadores a mais sobre a h5: sem interruptor, comporta-se como a h4) | — |
+| **1.1** Unificar, testar, verificar | Feito; camadas instaladas: release **h8c**, diagnóstico **h14bd** (só interruptores de teste a mais, todos desligados por padrão); launcher com a d1 **desligada** por padrão | — |
 | **1.2** Estado da arte no disclaimer | Feito | Atualizar a cada marco |
 | **1.3** Launcher com nome e versão | Feito | — |
 | **2.1** Gaps | v1 + §0; **corrigido hoje**: a CPU está saturada no total (lição 21); escrita direta na VRAM existe no Windows 10 pelo NVAPI (lição 16), mas o ReBAR não vale para o exe (lição 31) | Proposta 3 (`proposta-3-indirecao.md`) |
 | **2.2** Referências | v1 + NVAPI (CPU-visible vidmem), barreiras modernas (layouts válidos na fila de compute), Xenia/vkd3d-proton como precedentes da proposta 3 | — |
 | **Ideia E** | **Descartada com dado**: 2.314 de 2.314 shaders com o bitcode trocado por `NOBC` | — |
-| **Proposta 3** (indireção total) | Desenho escrito; F0 (censo) **feito**: views de recurso distintas ~2 mil por minuto; CBV e buffers placed churnam (centenas de milhares) | F1a (cache global de views, só host) → F1b (travamento da d1) → F1c (TVT + BVT de buffers, tradutor) |
-| **Travamento da d1** | **Nomeado pelo DRED** (lição 33): comando 126 da `victory host list 89`, malha sem laço, CBV de tabela além do vão + SRV raiz | Correção junto da F1b |
+| **Proposta 3** (indireção total) | F0 (censo) feito; F1a feita e desligada (ganho pequeno, V1); F1b: o caminho pela BVT foi **validado** (4 de 4, MS3–MS6) | **F1c** (BVT de buffers placed, tradutor): liberada pelo teste da BVT |
+| **Travamento da d1** | Não resolvido: travou em 10 de 15 runs com a d1; 7 hipóteses descartadas; a causa está nos bytes lidos ao vivo da cópia, não no caminho (lição 38) | d1 desligada; religar só achando o que muda a cópia na placa durante a submissão |
 | **Proposta 4** (VRAM pelo NVAPI) | Código na h5 (`VICTORY_CVV`); tabelas na VRAM pioram (S2), scratch neutro (S3) | Parada até o Matt dizer o que o "Resizable BAR" do painel da NVIDIA mostra |
 | **Proposta 5** (fila de compute) | Obstáculo contornável pelos layouts das barreiras modernas | Depois da F1c |
 | **3.1** Medição basal | Feita; régua do dia: `bench.py` linha `fit` (fps a 6 mil desenhos): **12,60** na h5 (DLSS Performance, d1 desligada) | — |
