@@ -4,9 +4,9 @@ stands still; VICTORY_INPUT_PLAY with a long VICTORY_INPUT_PLAY_TAIL).
 
     python3 scripts/bench.py [--skip N] LOG [LOG...]
 
-Takes the log's 5-second frame lines with >= 7,000 draws a frame (the scene), drops the first
-N of them (default 12, about a minute of streaming textures after the world appears) and
-averages the rest: ms a frame and fps (with the spread of ms between windows, the run's own
+Takes the log's 5-second frame lines with >= 2,000 draws a frame (the scene), drops the first
+N windows of the scene (default 2) and averages the rest in two bins of draws a frame (the
+standing view swings between ~7 and ~13 thousand: 'low' 5-9.5k, 'high' 11-15k), and in all: ms a frame and fps (with the spread of ms between windows, the run's own
 noise), draws and list calls a frame, translation microseconds per call and ms per frame (all
 threads), the submitting thread's busy ms, the title's wait at presents, the card's idle ms and
 busy share. Says whether the run ended by the playback (as it should), a GPU device removed or
@@ -50,26 +50,34 @@ def rows_of(path):
     return rows, events
 
 
+BINS = (("low", 5000, 9500), ("high", 11000, 15000))
+
+
+def line_of(use):
+    g = lambda k: sum(r.get(k, 0) for r in use) / len(use)
+    ms = [r["ms"] for r in use]
+    spread = statistics.pstdev(ms) if len(ms) > 1 else 0.0
+    return (
+        f"n={len(use)} {g('ms'):.1f} ms {1000 / g('ms'):.2f} fps (sd {spread:.1f}) draws {g('draws'):.0f} "
+        f"calls {g('calls'):.0f} tr {1000 * g('tr') / max(g('calls'), 1):.2f} us/call {g('tr'):.0f} ms "
+        f"sub {g('sub'):.0f} pres {g('pres'):.0f} idle {g('idle'):.0f} busy {g('busy'):.0f}%"
+    )
+
+
 def main(argv):
-    skip = 12
+    skip = 2
     if len(argv) > 1 and argv[0] == "--skip":
         skip, argv = int(argv[1]), argv[2:]
     for path in argv:
         rows, events = rows_of(path)
-        scene = [r for r in rows if r.get("draws", 0) >= 7000 and "tr" in r and "sub" in r]
+        scene = [r for r in rows if r.get("draws", 0) >= 2000 and "tr" in r and "sub" in r]
         use = scene[skip:]
-        if not use:
-            print(f"{path}: no scene windows after skipping {skip} ({len(scene)} in all); {', '.join(events) or 'no end event'}")
-            continue
-        g = lambda k: sum(r.get(k, 0) for r in use) / len(use)
-        ms = [r["ms"] for r in use]
-        spread = statistics.pstdev(ms) if len(ms) > 1 else 0.0
-        print(
-            f"{path}: n={len(use)} (of {len(scene)}) {g('ms'):.1f} ms {1000 / g('ms'):.2f} fps (sd {spread:.1f} ms) | "
-            f"draws {g('draws'):.0f} calls {g('calls'):.0f} | tr {1000 * g('tr') / g('calls'):.2f} us/call {g('tr'):.0f} ms | "
-            f"sub {g('sub'):.0f} pres {g('pres'):.0f} idle {g('idle'):.0f} busy {g('busy'):.0f}% | "
-            f"dropped {g('drop'):.0f} making {g('making'):.0f} | {', '.join(events) or 'no end event'}"
-        )
+        print(f"{path}: {len(use)} scene windows (of {len(scene)}); {', '.join(events) or 'no end event'}")
+        for name, lo, hi in BINS:
+            b = [r for r in use if lo <= r["draws"] < hi]
+            print(f"  {name:4} {line_of(b) if b else 'none'}")
+        if use:
+            print(f"  all  {line_of(use)}")
 
 
 if __name__ == "__main__":
