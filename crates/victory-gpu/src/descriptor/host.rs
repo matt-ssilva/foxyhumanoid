@@ -8390,6 +8390,13 @@ impl ListViews {
     }
 }
 
+/// Whether the d1 brings only a constant buffer's own bytes of its host copy up to date
+/// (`VICTORY_MIRROR_EXACT=1`), not the whole 64 KiB blocks around it (proposal 3, F1b).
+pub(crate) fn mirror_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MIRROR_EXACT").is_some_and(|v| v == "1"))
+}
+
 /// Frames a host copy must have lived before the d1 serves constant buffers out of it
 /// (`VICTORY_MIRROR_YOUNG`; 0, unset: any copy). Proposal 3, F1b: the d1's GPU stops (run D1,
 /// 2026-12-03: an indirect mesh dispatch ran for seconds, no page fault) came only at a scene's

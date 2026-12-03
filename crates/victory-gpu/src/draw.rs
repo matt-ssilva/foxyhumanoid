@@ -5099,10 +5099,15 @@ impl State {
                                     // Whole blocks of 64 KiB, as a root view's: most of a
                                     // table's constant buffers lie in one or two, and
                                     // the copy takes only what changed in them.
-                                    const BLOCK: u64 = 1 << 16;
+                                    // `VICTORY_MIRROR_EXACT=1`: only the constant buffer's own bytes
+                                    // (F1b): the title's ring of constants lies in the heap that the
+                                    // skinning dispatches write through at places nobody declares
+                                    // (`card_steps`), and a whole block's refresh puts the title's older
+                                    // bytes over what they wrote beside the constants.
+                                    let block: u64 = if crate::descriptor::host::mirror_exact() { 4 } else { 1 << 16 };
                                     let (start, len) = shadow.span();
-                                    let lo = (address & !(BLOCK - 1)).max(start);
-                                    let hi = (address + u64::from(size)).div_ceil(BLOCK).saturating_mul(BLOCK).min(start + len);
+                                    let lo = (address & !(block - 1)).max(start);
+                                    let hi = (address + u64::from(size)).div_ceil(block).saturating_mul(block).min(start + len);
                                     let key = (std::sync::Arc::as_ptr(&shadow) as usize, lo, hi);
                                     if last_refresh != Some(key) {
                                         shadow.refresh(list, lo, hi - lo);
