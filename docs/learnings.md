@@ -101,6 +101,7 @@ depois de o mundo começar.
 | D8 | h8cd | `VICTORY_MIRROR_CBV_EXCLUDE=1` (d1b) | sim | `[mesh ea2eadde55090b27, …]`, execução 109 | a exclusão da d1b não resolve |
 | D9 | h8cd | `VICTORY_RELAY=0` | **não** (4 min de mundo) | — | **primeira pista forte: d1 × relay** |
 | P1 | h8c (release) | `VICTORY_RELAY=0` | **sim**, ~4,5 min depois de o mundo começar (sem breadcrumbs na release) | — | a D9 passou por sorte: o relay **não** é o gatilho; e sem ele o fps cai para ~6 |
+| MA1 | h8cd | `VICTORY_CARD_STEPS=0` | **sim**, mundo+65 s, mas **outro defeito**: falha de página em scratch de lista já liberado, depois de 1,15 s preparando uma submissão | — | sem os passos na placa os refreshes passam de 20 GB/s checados; caminho fora de uso, não informa sobre a d1 |
 
 ### 1.3 Modelo de linha nova
 
@@ -241,6 +242,15 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     constantes vão para o scratch da própria lista (cópia privada, `Step::Fill`); com a d1 elas são lidas da cópia
     do host, **compartilhada** entre listas e submissões e atualizada por cópias na fila da GPU. Uma corrida de
     escrita depois de leitura nessa cópia compartilhada é a suspeita principal.
+    **Achado de leitura do código (depois da MA1):** os passos de uma submissão rodam na CPU, na ordem gravada,
+    antes de a placa executar qualquer parte dela. Um `Fill` (caminho antigo) captura os bytes de um constant
+    buffer como estão **no ponto do seu draw**; a cópia do host que a d1 lê guarda os bytes como estão **depois
+    do último passo**. Um draw gravado antes de uma cópia do título (`Step::Copy`, ~900 por frame, ~450 bytes
+    cada, cara de constantes por DMA) que escreve as suas constantes lê o que a cópia pôs lá. É uma diferença de
+    semântica real, não hipótese; falta provar que é ela que trava. Teste: `VICTORY_MIRROR_COPIED=0` (h9) deixa no
+    caminho antigo todo constant buffer em memória que alguma cópia do título já escreveu (aprendido em pedaços
+    de 256 bytes). Os buffers "placed" (views sobre a cópia do host) já são lidos ao vivo hoje e não travam, então
+    a F1c não depende disto: só os constant buffers precisam de snapshot.
 36. **O custo de criar blocos de scratch varia de run para run** (win32u 4,6% na S4, 6,2% na S1, 15,1% na V1,
     12,6% na R16 das threads de tradução): depende de quanto commit sobra no PC naquela hora. É ruído de ±5% que
     esconde efeitos pequenos; comparar só com várias runs ou tirar o ruído antes (pool que não encolhe).
