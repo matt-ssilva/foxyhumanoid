@@ -113,6 +113,9 @@ depois de o mundo começar.
 | MS1 | h13d | `VICTORY_MIRROR_CBV=0 VICTORY_MIRROR_SNAP=1` (d1 desligada; os bytes do caminho antigo lidos pelo caminho da BVT) | não | — | não decide: a corrida de views segurava cada bloco de scratch (2.048 de 4 MiB antes do mundo) e encheu |
 | MS2 | h14d | idem, só os buffers entre passos da placa | não | — | não decide: com o envio fora da linha os slots passam por `constant_at`, e nenhuma entrada foi escrita |
 | MS3 | h14bd | idem, também no envio | não (~6 min) | — | ~5 mil constant buffers por frame pela BVT com bytes de snapshot: 1 de 4 |
+| MS4 | h14bd | idem | não (~6 min) | — | 2 de 4 |
+| MS5 | h14bd | idem | não (~6 min) | — | 3 de 4 |
+| MS6 | h14bd | idem | não (~6 min) | — | **4 de 4: o caminho pela BVT lê certo quando os bytes são um snapshot** |
 
 ### 1.3 Modelo de linha nova
 
@@ -266,4 +269,12 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     12,6% na R16 das threads de tradução): depende de quanto commit sobra no PC naquela hora. É ruído de ±5% que
     esconde efeitos pequenos; comparar só com várias runs ou tirar o ruído antes (pool que não encolhe).
 37. **Desligar o relay derruba o fps para ~6** (P1): ele é o que tira as buscas de volta do caminho crítico.
+38. **O travamento da d1 vem dos bytes, não do caminho** (MS3–MS6, 2026-12-03). Com a d1 desligada e os
+    constant buffers que os passos na placa trazem (~5 mil por frame, um snapshot no buffer entre passos)
+    lidos pelos programas pela `SLOT_BVT`, como a d1 lê, foram 4 runs seguidas de ~6 min sem travar; com a d1
+    (os mesmos programas, a cópia do host lida ao vivo) travou em 10 de 15. Ressalva: só ~1/3 dos constant
+    buffers passa pelos passos na placa (o resto é preenchido na CPU e fica view). O que muda a cópia na placa
+    entre o começo da submissão e o draw é o que falta achar; quase todo constant buffer da d1 mora numa cópia
+    que shaders escrevem. Para a F1c isto libera o caminho: as views "placed" já leem a cópia ao vivo hoje.
+    E o launcher passa a vir com a d1 desligada (ela ainda liga por "Further switches").
 

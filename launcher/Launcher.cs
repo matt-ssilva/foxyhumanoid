@@ -543,11 +543,11 @@ namespace Foxyhumanoid
             "VICTORY_HEAP_SYNC_AT_SUBMIT=1", "VICTORY_HELPER_PRIORITY=1", "VICTORY_AMBIENT=0.8", "VICTORY_AMBIENT_AIR=1.5",
             "VICTORY_AMBIENT_SPECULAR=1", "VICTORY_EARLY_DEPTH=1", "VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298",
             "VICTORY_PIPELINE_BOOK=1",
-            // foxyhumanoid: idea D's d1 on (constant buffers of fresh tables read from host copies: frame
-            // -12 %, the submitting thread -15 % in foxydillo's run 2), only from copies on the card: with
-            // copies in the PC's memory too the card hung ~100 s in, twice in two runs (0x887A0006); and the
-            // card's own clocks in the log.
-            "VICTORY_MIRROR=1", "VICTORY_MIRROR_CBV=1", "VICTORY_MIRROR_CBV_PC=0", "VICTORY_CARD_SPANS=1",
+            // foxyhumanoid: the programs read SLOT_BVT (VICTORY_MIRROR=1), but idea D's d1 is off: with it
+            // the card hung (0x887A0006) in 10 of 15 runs of 2026-12-03, 29 s to 4.5 min into the world
+            // (learnings.md, proposta-3 8b). "Further switches" can still turn it on
+            // (VICTORY_MIRROR_CBV=1, VICTORY_MIRROR_CBV_PC=0). And the card's own clocks in the log.
+            "VICTORY_MIRROR=1", "VICTORY_CARD_SPANS=1",
         };
 
         // Switches that do not change a shader's translation: left out of the stamp that decides

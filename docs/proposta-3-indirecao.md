@@ -153,7 +153,13 @@ O que **não** é a causa (cada uma travou com a mudança aplicada):
 | cópias do título dentro da submissão (a d1 lê o fim, o caminho antigo o ponto do draw) | `VICTORY_MIRROR_COPIED=0` (h9) | travou |
 | constantes de dispatches que escrevem o que o draw lê | `VICTORY_MIRROR_CBV_FOR=draws` (h10) | travou (2 passes de sorte antes) |
 
-O que sobra, em ordem de suspeita [I]:
+**Resultado do teste "BVT → snapshot" (h14bd, runs MS3–MS6) [V]:** com a d1 desligada, os constant buffers
+que os passos na placa trazem (~5 mil por frame) lidos pelos programas pela `SLOT_BVT` (raw view do buffer
+entre passos, o deslocamento, o tamanho): **4 de 4 runs sem travar**. O caminho do tradutor pela BVT lê certo;
+o defeito está nos bytes que a d1 entrega (a cópia lida ao vivo). Ressalva: ~1/3 dos constant buffers passa
+por ali (o resto é preenchido na CPU e fica view).
+
+O que sobrava antes deste teste, em ordem de suspeita [I]:
 
 1. **O caminho do programa pela `SLOT_BVT`** (tradutor). Teste: os mesmos bytes por uma view comum da cópia
    (`VICTORY_MIRROR_CBV_VIEW=1`, h11). Só ~900 de ~15 mil constant buffers por frame começam em 256 bytes da
@@ -165,6 +171,8 @@ O que sobra, em ordem de suspeita [I]:
    frame), então também não decide.
 
 Consequência para a F1c: as views de buffer "placed" já leem a cópia ao vivo hoje e não travam, então o
-item 2 não as ameaça; o item 1 sim, porque a F1c usaria o mesmo caminho pela BVT. **Antes da F1c, o teste
-"BVT → snapshot" tem que passar 4 vezes seguidas.** A d1 fica desligada (ela vale ~+0,8–1 fps quando não
-trava, R7/R10 contra R8/R13).
+item 2 não as ameaça; o item 1 ameaçaria, porque a F1c usa o mesmo caminho pela BVT, e o teste acima o
+liberou. A d1 fica desligada, e o launcher passa a vir assim (ela vale ~+0,8–1 fps quando não trava,
+R7/R10 contra R8/R13). Para religar a d1 falta achar o que muda a cópia na placa entre o começo da
+submissão e o draw; quase todo constant buffer da d1 (14,4 mil de 14,4 mil por frame) mora numa cópia
+que shaders escrevem.
