@@ -59,6 +59,14 @@ iguais: ~3% (R1→R2). Critério de aceite: ≥ max(5%, 2× ruído) ≈ 6% no fp
 | R6 | h2 | d1 desligada + `ONE_CACHE=1` | 84,1 / 11,89 | 113,3 / 8,83 | 75 | 61 | neutro: não aceito |
 | R7 | h2 | **DLSS Performance** (d1 ligada) | **71,8 / 13,92** | 95,8 / 10,44 | 51 | 51-54 | **+2,05 fps**: teste humano (configuração, não código) |
 | R8 | h2 | DLSS Performance + d1 desligada | 77,4 / 12,92 | 105,2 / 9,51 | 58 | 56-57 | pior que R7: com DLSS a d1 fica ligada |
+| R9 | h3 | R7 + `VICTORY_APU_ASYNC=1` | 73,2 / 13,67 | 95,4 / 10,48 | 48 | 52-56 | neutro: áudio fora do caminho crítico (thread de áudio 79%→62%) |
+| R10 | h3 | configuração da R7 (APU síncrono) | 72,9 / 13,72 | 97,2 / 10,29 | 51 | — | **confirma a R7** (1,5%) |
+| R11 | h3 | DLSS Ultra Performance, d1 ligada | — | — | — | — | GPU travou aos ~150 s (d1) |
+| R12 | h3 | DLSS Ultra Performance, d1 desligada | 73,3 / 13,64 | 100,5 / 9,95 | 54 | 48-50 | +0,7 fps sobre R8 com a cena a 33%: só se o Matt aceitar a imagem |
+| R13 | h4 | DLSS Performance, d1 desligada (buffer de áudio por thread) | 77,3 / 12,93 | 106,1 / 9,42 | 53 | — | = R8: configuração estável; h4 neutra |
+| R14 | h4 | R13 + `VICTORY_SUBMIT_FRAMES=2` | 73,8 / 13,54 | 100,2 / 9,99 | 54 | 58 | +4,7%: present 20→0 ms, placa 80→87%; repetir |
+| R15 | h4 | repete R14 | 79,3 / 12,61 | — | 58 | — | não se confirma (média ~+1%): `SUBMIT_FRAMES=2` não aceito |
+| R16 | h4 | DLSS **Balanced**, d1 desligada | 77,0 / 12,99 | 105,0 / 9,52 | 54 | 57-59 | = Performance: sem a d1 o limite é a CPU; Balanced dá imagem melhor de graça |
 
 ### 1.3 Modelo de linha nova
 
@@ -88,6 +96,8 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
 
 | `VICTORY_UNNAMED_NULL=1` (entradas sem nome de tabelas frescas como nulo, C1) | R3: 1,75 fps; thread de envio 518 ms/frame | as entradas puladas também marcavam o slot do título como "de tabela"; sem a marca, as texturas escolhidas por índice passaram a ser refeitas em massa. Se voltar, manter a marca |
 | `VICTORY_ONE_CACHE=1` no 3600X | R6: baixa +2%, alta −4% | dentro do ruído |
+| `VICTORY_SUBMIT_FRAMES=2` com DLSS (h4) | R14 +4,7%, R15 −2,5% contra R13 | não se confirma; o present cai a 0 ms, mas a carga varia demais entre runs |
+| `VICTORY_APU_ASYNC=1` (E2) | R9 = R7/R10 | funcionou (thread de áudio 79%→62%), mas o áudio não está no caminho crítico; fica desligado |
 
 ## 3. Lições
 
@@ -149,3 +159,9 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     rodá-los em série é a correção provável.
 25. **O travamento da d1 não depende das cópias do PC**: com `CBV_PC=0`, a GPU parou 2 vezes em 6 runs com a d1
     ligada (aos ~76-80 s); nenhuma das 3 runs com a d1 desligada travou.
+26. **A carga "parado" depende do fps:** a câmera ociosa do jogo parece disparar por tempo real, então a mistura das
+    fases baixa/alta muda de run para run (a R15 nem teve fase alta). Comparar só bin a bin; com diferenças < 5%,
+    repetir antes de concluir.
+27. **A chave de pipelines (`warm-done.txt`) não muda entre release e diagnóstico**, mas o cache do driver é por exe:
+    a primeira run de um exe novo (como `foxyhumanoid-layer-diag.exe`) precisa renomear o `warm-done.txt` para a
+    preparação compilar de novo (como na lição 19).

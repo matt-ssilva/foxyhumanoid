@@ -5,10 +5,26 @@ muda sem programar, as mudanças estruturais (inclusive trocar partes inteiras d
 de processo. Cada item traz evidência, efeito esperado, custo e **o teste que decide**. A fase 3
 consome a lista do §7 em ordem.
 
-v1, 2026-12-03, antes da primeira run da h1: a ordem deve ser revista com o perfil e o log dela.
+v1, 2026-12-03, antes da primeira run da h1; §0 acrescentado depois da madrugada de testes automáticos (R1–R13).
 Convenção: [V] medido ou lido no código; [I] inferência; [?] não sei.
 
 ---
+
+## 0. O que a madrugada de 2026-12-03 mudou (carga "parado", `learnings.md` §1.2b)
+
+- **Referência medida:** ~11,5–11,9 fps na fase baixa (~7 mil desenhos/frame), ~9,2 fps na alta (~12,5 mil).
+- **DLSS Performance: +16–18%** (13,7–13,9 fps; reproduzido em R7 e R10). É configuração, não código.
+- **A d1 troca CPU por GPU** (~10 ms de GPU a mais, ~7 ms a menos na thread de envio): neutra sem DLSS, +1 fps com
+  DLSS. Mas **trava a GPU em ~1 de cada 3 runs** (3 em 9; 0 em 3 sem ela). Antes de qualquer coisa nova sobre a d1,
+  fechar esse travamento (§5 do doc do foxydillo: build `diag` + `VICTORY_D3D12_DEBUG=1`).
+- **C1 descartado** (R3): as entradas sem nome são lidas, e pular a marca de "slot de tabela" desencadeia o
+  reprocessamento das texturas escolhidas por índice (518 ms/frame na thread de envio).
+- **E2 feito e neutro** (h3, `VICTORY_APU_ASYNC`): a thread de áudio do jogo caiu de 79% para 62%, sem ganho de fps:
+  o áudio não está no caminho crítico.
+- **Nenhum estágio está saturado** (perfil da R5): tradução ~61%, envio ~49%, thread principal do jogo ~62%, placa
+  ~61 ms + ~21 ms ociosa por frame. O frame é uma **cadeia de esperas**: o próximo ganho grande vem de encurtar a
+  cadeia (a placa ociosa esperando submissões, o S1 de fila assíncrona, submissões mais cedo), não de cortar CPU num
+  ponto só. Por isso o S1 sobe na ordem, logo depois de fechar o travamento da d1.
 
 ## 1. As contas até 30 fps
 
@@ -168,8 +184,8 @@ abrir a fila assíncrona (S1, S2) e cortar o barramento (B1), no hardware que ex
 |---|---|---|---|
 | 1 | Run da h1 com plano da fila, tráfego e perfil | medição basal | sim (a primeira) |
 | 2 | P3/P4 conferidos; ruído de duas runs; rota gravada quando o Matt avisar | processo | não |
-| 3 | `ONE_CACHE=1` (A/B) | ligar | não |
-| 4 | C1 (outros e sem nome como nulo) | host | não |
+| 3 | `ONE_CACHE=1` (A/B) — feito: neutro (R6) | ligar | não |
+| 4 | C1 (outros e sem nome como nulo) — feito: descartado (R3) | host | não |
 | 5 | B1 (não buscar o que a CPU não lê) | host | não |
 | 6 | S2 (cópias na fila de cópia) | host | não |
 | 7 | S1 (fila de compute) | host | não |
