@@ -198,6 +198,26 @@ fn mirror_skipped(hash: &str) -> bool {
     .any(|h| h == hash)
 }
 
+/// `VICTORY_MIRROR_CBV_FOR` (with the d1): which stages read constant buffers from host copies.
+/// `draws` (0 and 1: graphics stages only), `dispatches` (compute only), `loads` (stages that
+/// store to no buffer), anything else or unset: all. Proposal 3, F1b: the d1 stops the card in
+/// an indirect mesh dispatch; whether the constants that go wrong are a draw's own or those of
+/// a dispatch before it that writes what the draw reads (its arguments, say).
+fn mirror_for(compute: bool, stores: bool) -> bool {
+    static FOR: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *FOR.get_or_init(|| match std::env::var("VICTORY_MIRROR_CBV_FOR").as_deref().map(str::trim) {
+        Ok("draws") => 1,
+        Ok("dispatches") => 2,
+        Ok("loads") => 3,
+        _ => 0,
+    }) {
+        1 => !compute,
+        2 => compute,
+        3 => !stores,
+        _ => true,
+    }
+}
+
 thread_local! {
     /// While a stage's tables are walked: its shader is one the d1 leaves alone
     /// ([`mirror_skipped`]).
@@ -2174,7 +2194,7 @@ impl State {
         for stage in &p.stages {
             let t = stage.translated();
             STORES.set(t.stores);
-            MIRROR_SKIPPED.set(mirror_skipped(&stage.shader.hash));
+            MIRROR_SKIPPED.set(mirror_skipped(&stage.shader.hash) || !mirror_for(compute, t.stores));
             if t.stores && crate::picked::on() && crate::picked::picks(&stage.shader, &t.picks) {
                 crate::picked::runs_in(list);
             }
@@ -4877,7 +4897,9 @@ impl State {
                 // table whose constant buffers one pipeline's programs read from a
                 // host copy only is not that of another that reads them as raw bytes.)
                 let by_reads = if crate::descriptor::host::mirror_exclude() { group.mirror_key } else { 0 };
-                (table, n, h.0 ^ by_reads)
+                // (A stage the d1 leaves alone does not take a table one it serves made.)
+                let skipped = if MIRROR_SKIPPED.get() { 0x9e37_79b9_7f4a_7c15 } else { 0 };
+                (table, n, h.0 ^ by_reads ^ skipped)
             };
             // Who reads of it, and as what, as far as [`readable`] goes by it.
             let reader = ReadyReader {
