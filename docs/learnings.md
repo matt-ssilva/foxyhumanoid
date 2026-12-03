@@ -41,6 +41,25 @@ Métricas por chamada e por grupo; comparáveis entre si, **não** com a tabela 
 | d1b + `PC=0` | exclusão de leituras não-CBV | 7,89 | 10,48 | 5,24 | 78 / 80 | 78% | 29 | descartada (regrediu) |
 | d1p16 (60–100 s) | perf16 portada sobre a d1, `PC` ligado | 7,60 | 8,63 | 4,31 | 68,5 / 70,6 | 77% | — | travou aos 102 s |
 
+### 1.2b Carga "parado" (2026-12-03, `scripts/bench.py`, bins de desenhos por frame)
+
+A partir de 2026-12-03 a régua oficial é a carga "parado": `bench\parado.txt` aperta A na tela inicial e o
+personagem fica parado no começo do jogo; `VICTORY_INPUT_PLAY_TAIL=2400` (~4 min de mundo); a run termina sozinha.
+A vista oscila entre ~7 mil desenhos/frame ("baixa") e ~12-13 mil ("alta"); comparar bin a bin. Ruído entre runs
+iguais: ~3% (R1→R2). Critério de aceite: ≥ max(5%, 2× ruído) ≈ 6% no fps da fase baixa, sem travar.
+"Placa" = ms por frame que a placa trabalha pelos próprios carimbos (linha `spans`).
+
+| Run | Build | O que muda | Baixa ms / fps | Alta ms / fps | Envio | Placa | Decisão |
+|---|---|---|---|---|---|---|---|
+| R1 | h1 | referência (d1 ligada, `CBV_PC=0`), sem perfil | 86,6 / 11,54 | 109,7 / 9,11 | 70 | — | referência |
+| R2 | h2 | perfilador corrigido + perfil 120-180 s (comportamento = h1) | 84,3 / 11,87 | 107,7 / 9,29 | 67 | 74-76 | referência da h2; ruído ~3% |
+| R3 | h2 | `VICTORY_UNNAMED_NULL=1` | ~570 / 1,75 | — | 518 | — | **descartada** (§2) |
+| R4 | h2 | `VICTORY_ONE_CACHE=1` | — | — | — | — | GPU travou aos ~80 s (d1) |
+| R5 | h2 | `VICTORY_MIRROR_CBV=0` (d1 desligada) | 86,0 / 11,62 | 108,4 / 9,22 | 74 | 57-65 | d1 ≈ neutra em fps sem DLSS |
+| R6 | h2 | d1 desligada + `ONE_CACHE=1` | 84,1 / 11,89 | 113,3 / 8,83 | 75 | 61 | neutro: não aceito |
+| R7 | h2 | **DLSS Performance** (d1 ligada) | **71,8 / 13,92** | 95,8 / 10,44 | 51 | 51-54 | **+2,05 fps**: teste humano (configuração, não código) |
+| R8 | h2 | DLSS Performance + d1 desligada | 77,4 / 12,92 | 105,2 / 9,51 | 58 | 56-57 | pior que R7: com DLSS a d1 fica ligada |
+
 ### 1.3 Modelo de linha nova
 
 ```
@@ -66,6 +85,9 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
 | d1 servindo CBV também de cópias na RAM do PC (`CBV_PC=1`) | GPU travada (`0x887A0006`) aos ~100 s, 2 de 2 runs | padrão virou `CBV_PC=0`; causa não achada |
 
 ---
+
+| `VICTORY_UNNAMED_NULL=1` (entradas sem nome de tabelas frescas como nulo, C1) | R3: 1,75 fps; thread de envio 518 ms/frame | as entradas puladas também marcavam o slot do título como "de tabela"; sem a marca, as texturas escolhidas por índice passaram a ser refeitas em massa. Se voltar, manter a marca |
+| `VICTORY_ONE_CACHE=1` no 3600X | R6: baixa +2%, alta −4% | dentro do ruído |
 
 ## 3. Lições
 
@@ -111,3 +133,19 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     foxydillo, ele fez a primeira run da h1 pular os 83.584 pipelines ("83584 made before, 0 to make"): o
     jogo compilou tudo na hora, a ~3,3 fps, com a cena escura (2026-12-03, log `foxyhumanoid-20261203-023153`).
     O arquivo foi renomeado para `warm-done-foxydillo.txt`, e a próxima preparação compila tudo.
+20. **A d1 troca CPU por GPU.** Sem DLSS, desligá-la tira ~10 ms de GPU por frame (constantes lidas por
+    `rawBufferLoad` em vez do caminho de CBV) e põe ~7 ms na thread de envio: fps iguais (R2 × R5). Com DLSS, a
+    GPU sobra e a d1 vale ~1 fps (R7 × R8). Medir as duas faixas antes de julgar uma mudança.
+21. **Nenhum estágio está saturado** (perfil da R5): tradução 61%, envio 49%, placa ~61 ms + ~21 ms ociosa,
+    thread principal do jogo 62%. O frame é uma cadeia de esperas: ganho num estágio só aparece se encurtar a cadeia.
+22. **A thread de áudio do jogo é a mais ocupada (79%)**, e um terço disso é o nosso Opus síncrono
+    (`XApuEnqueueCommand`) mais o reverb. Daí a h3 (`VICTORY_APU_ASYNC`).
+23. **O launcher fica escondido depois que o jogo termina** e volta pela barra de tarefas; fechar pelo botão Close
+    regrava o `launcher.ini` com o texto da caixa. Sequência segura na automação: trazer, Close, editar o ini, abrir,
+    Play. Na caixa de texto, Enter é o Play (nova linha = Ctrl+Enter).
+24. **O CI tem testes instáveis em `watch.rs`** (`a_write_opens_the_view_it_goes_through`, depois
+    `faults_that_take_no_lock_tell_the_same`): falharam em commits que não tocam no `watch` (2026-12-03). Eles mexem em
+    proteção de memória e no tratador de exceções do processo inteiro e se atrapalham em paralelo. Não bloquear por eles;
+    rodá-los em série é a correção provável.
+25. **O travamento da d1 não depende das cópias do PC**: com `CBV_PC=0`, a GPU parou 2 vezes em 6 runs com a d1
+    ligada (aos ~76-80 s); nenhuma das 3 runs com a d1 desligada travou.

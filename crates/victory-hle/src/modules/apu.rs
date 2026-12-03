@@ -480,14 +480,42 @@ fn process(decoder: &mut OpusDecoder, options: u32, command: &Process, result: &
     }
     // SAFETY: the title's packet in its connection memory.
     let packet = unsafe { std::slice::from_raw_parts(input, input_length as usize) };
-    let mut pcm = vec![0f32; MAX_FRAMES * channels];
-    let decoded = match decoder.decode(packet, MAX_FRAMES, &mut pcm) {
-        Ok(n) => n,
-        Err(_) => {
-            result.error = BAD_PACKET;
-            return;
+    // The decoder's room, kept per thread: made and zeroed once, not for every
+    // packet (a fifth of the decoding thread's time went to zeroing it, h3 profile).
+    // Only the frames the decoder writes are read.
+    thread_local! {
+        static PCM: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    PCM.with(|pcm| {
+        let mut pcm = pcm.borrow_mut();
+        if pcm.len() < MAX_FRAMES * channels {
+            pcm.resize(MAX_FRAMES * channels, 0.0);
         }
-    };
+        let pcm = &mut pcm[..MAX_FRAMES * channels];
+        let decoded = match decoder.decode(packet, MAX_FRAMES, pcm) {
+            Ok(n) => n,
+            Err(_) => {
+                result.error = BAD_PACKET;
+                return;
+            }
+        };
+        write_out(pcm, decoded, channels, options, command, output, output_length, result);
+    });
+}
+
+/// The decoded frames from `first_frame` on, at most `frame_count`, into the
+/// command's output buffer, as `process` keeps them.
+#[allow(clippy::too_many_arguments)]
+fn write_out(
+    pcm: &[f32],
+    decoded: usize,
+    channels: usize,
+    options: u32,
+    command: &Process,
+    output: *mut u8,
+    output_length: u32,
+    result: &mut ApuResult,
+) {
     let first = (command.first_frame as usize).min(decoded);
     let frames = (decoded - first)
         .min(command.frame_count as usize)
