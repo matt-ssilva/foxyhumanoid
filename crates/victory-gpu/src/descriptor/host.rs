@@ -198,9 +198,10 @@ struct Copies {
     full: bool,
 }
 
-/// `VICTORY_MIRROR_SNAP=1`: raw views of our own upload buffers (lists' scratch, the card's
-/// buffers between steps) that the old path's constant buffers lie in, for programs to read
-/// them through `SLOT_BVT`. Held for the heap's life, like [`Copies`].
+/// `VICTORY_MIRROR_SNAP=1`: raw views of the card's buffers between steps (pooled with their
+/// lists) that the old path's constant buffers lie in, for programs to read them through
+/// `SLOT_BVT`. Held for the heap's life, like [`Copies`]. (Not lists' scratch: its blocks come
+/// and go, and holding them held 2,048 of 4 MiB in a minute, run MS1.)
 #[derive(Default)]
 struct Snaps {
     base: Option<u32>,
@@ -8578,9 +8579,9 @@ fn mirror_written_ok(shadow: &crate::shadow::Shadow) -> bool {
 pub(crate) static MIRROR_WRITTEN_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// `VICTORY_MIRROR_SNAP=1` (with `VICTORY_MIRROR=1` for the programs, and the d1 off: a
-/// diagnostic): the old path's constant buffers of fresh tables (a snapshot in a list's scratch,
-/// or in the card's buffer between steps) are read by programs through `SLOT_BVT`, as the d1's
-/// are. Proposal 3, F1b: if the card stops with it, the fault is in that path; if not, in the
+/// diagnostic): the old path's constant buffers of fresh tables that the card's steps bring (a
+/// snapshot in the card's buffer between steps) are read by programs through `SLOT_BVT`, as the
+/// d1's are; those filled on the CPU stay views of the list's scratch. Proposal 3, F1b: if the card stops with it, the fault is in that path; if not, in the
 /// bytes the d1 gives (the host copy, read as the draw runs).
 pub(crate) fn mirror_snap() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
