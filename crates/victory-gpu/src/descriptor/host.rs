@@ -4086,7 +4086,7 @@ impl HostHeap {
             let views = views.as_mut()?;
             views.enter(recording);
             let twins = self.twins.get(index as usize).is_some();
-            let emit = |made: &ListView, views: &ListViews| -> (Listed, Option<View>) {
+            let emit = |made: &ListView, views: &ListViews, listed: Listed| -> (Listed, Option<View>) {
                 #[cfg(feature = "diagnostics")]
                 if let Some(written) = self.written.get(index as usize) {
                     written.store(crate::host::coarse_ms() as u32, std::sync::atomic::Ordering::Relaxed);
@@ -4123,20 +4123,44 @@ impl HostHeap {
                         }
                     }
                 }
-                let view = need_view(made.listed).then(|| made.view.clone());
-                (made.listed, view)
+                let view = need_view(listed).then(|| made.view.clone());
+                (listed, view)
             };
             if let Some(made) = views.made.get(&(recording, words)) {
                 views.counts[1] += 1;
                 if made.visit != views.visit {
                     views.counts[2] += 1;
                 }
-                return Some(emit(made, views));
+                return Some(emit(made, views, made.listed));
+            }
+            // A texture view kept across the thread's recordings (`VICTORY_VIEW_CACHE=1`): still
+            // of the texture copy the title's texture has now, it is copied, not made again. What
+            // is known of it in a list (ready, tabled) is this visit's only.
+            if view_cache() {
+                let key = (ListViews::KEPT_ACROSS, words);
+                if let Some(made) = views.made.get(&key) {
+                    if still_shows(made) {
+                        views.counts[1] += 1;
+                        VIEW_CACHE_COUNTS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let listed = if made.visit == views.visit {
+                            made.listed
+                        } else {
+                            Listed { ready: (0, 0, false), tabled: None, ..made.listed }
+                        };
+                        return Some(emit(made, views, listed));
+                    }
+                    VIEW_CACHE_COUNTS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    views.made.remove(&key);
+                }
             }
             let view = super::view_at(words[1], words[2])?;
-            let at = views.next;
             // (A constant buffer's bytes are copied for each draw.)
-            if at >= ListViews::SLOTS || matches!(view, View::Constant(..)) {
+            if matches!(view, View::Constant(..)) {
+                return None;
+            }
+            let across = view_cache() && keepable(&view) && views.kept_next + 2 <= ListViews::KEPT_SLOTS;
+            let at = if across { views.kept_next } else { views.next };
+            if at >= ListViews::SLOTS {
                 return None;
             }
             let twin = twinned(&view);
@@ -4149,9 +4173,15 @@ impl HostHeap {
                 tabled: None,
             };
             let entry = ListView { view, at, twin, stride_word, kept, listed, visit: views.visit };
-            let result = emit(&entry, views);
-            views.made.insert((recording, words), entry);
-            views.next = at + 2;
+            let result = emit(&entry, views, entry.listed);
+            if across {
+                views.made.insert((ListViews::KEPT_ACROSS, words), entry);
+                views.kept_next = at + 2;
+                VIEW_CACHE_COUNTS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else {
+                views.made.insert((recording, words), entry);
+                views.next = at + 2;
+            }
             views.counts[0] += 1;
             Some(result)
         })
@@ -8233,8 +8263,11 @@ struct ListViews {
     heap: ID3D12DescriptorHeap,
     step: usize,
     start: usize,
-    /// The next slot free in the heap.
+    /// The next slot free in the heap, past the texture views kept across recordings.
     next: u32,
+    /// The next slot free for texture views kept across recordings ([`view_cache`]), below
+    /// [`ListViews::KEPT_SLOTS`].
+    kept_next: u32,
     made: std::collections::HashMap<(u64, [u32; 3]), ListView, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
     /// Since they were last added to [`LIST_VIEW_COUNTS`]: views made, views copied, of those
     /// the ones made in an earlier visit to the recording.
@@ -8259,14 +8292,24 @@ fn keep_recordings() -> usize {
 pub(crate) fn list_views_line(frames: f64) -> String {
     use std::sync::atomic::Ordering::Relaxed;
     let [made, copied, kept, over] = [0, 1, 2, 3].map(|i| LIST_VIEW_COUNTS[i].swap(0, Relaxed) as f64 / frames);
+    let [hit, stale, put, cleared] = [0, 1, 2, 3].map(|i| VIEW_CACHE_COUNTS[i].swap(0, Relaxed) as f64 / frames);
     format!(
-        "views in lists' tables per frame: {made:.0} made, {copied:.0} copied ({kept:.0} of those made in an earlier piece of the list, VICTORY_LIST_VIEWS_KEEP={}); a thread's views started over {over:.1} times",
-        keep_recordings()
+        "views in lists' tables per frame: {made:.0} made, {copied:.0} copied ({kept:.0} of those made in an earlier piece of the list, VICTORY_LIST_VIEWS_KEEP={}); a thread's views started over {over:.1} times; \
+         texture views kept across recordings (VICTORY_VIEW_CACHE={}): {hit:.0} used, {stale:.1} stale, {put:.1} made, all started over {cleared:.2} times",
+        keep_recordings(),
+        u8::from(view_cache())
     )
 }
 
 impl ListViews {
-    const SLOTS: u32 = 8192;
+    /// Slots of the thread's heap: [`ListViews::KEPT_SLOTS`] for texture views kept across
+    /// recordings ([`view_cache`]), the rest for the recordings' own.
+    const SLOTS: u32 = 8192 + Self::KEPT_SLOTS;
+    /// 2,048 texture views and their twins: the views of resources (not of memory) that the
+    /// fresh tables of a whole minute held were ~2,100 different (census C2, 2026-12-03).
+    const KEPT_SLOTS: u32 = 4096;
+    /// The recording key of the views kept across recordings.
+    const KEPT_ACROSS: u64 = u64::MAX;
 
     /// The thread translates `recording` now: what it keeps of others is started over if it
     /// keeps as many as it may, or the heap is three quarters full.
@@ -8285,13 +8328,20 @@ impl ListViews {
         if self.recordings.contains(&recording) {
             return;
         }
-        if self.recordings.len() >= keep_recordings() || self.next >= Self::SLOTS / 4 * 3 {
+        if self.recordings.len() >= keep_recordings() || self.next - Self::KEPT_SLOTS >= (Self::SLOTS - Self::KEPT_SLOTS) / 4 * 3 {
             if !self.made.is_empty() {
                 LIST_VIEW_COUNTS[3].fetch_add(1, Relaxed);
             }
-            self.made.clear();
+            // The views kept across recordings stay, but when their slots are all taken.
+            if self.kept_next + 2 > Self::KEPT_SLOTS {
+                self.made.clear();
+                self.kept_next = 0;
+                VIEW_CACHE_COUNTS[3].fetch_add(1, Relaxed);
+            } else {
+                self.made.retain(|key, _| key.0 == Self::KEPT_ACROSS);
+            }
             self.recordings.clear();
-            self.next = 0;
+            self.next = Self::KEPT_SLOTS;
         }
         self.recordings.push(recording);
     }
@@ -8317,7 +8367,8 @@ impl ListViews {
                 heap,
                 step,
                 start,
-                next: 0,
+                next: Self::KEPT_SLOTS,
+                kept_next: 0,
                 made: Default::default(),
                 counts: [0; 3],
             })
@@ -8330,6 +8381,38 @@ impl ListViews {
     }
 }
 
+/// Whether translating threads keep texture views across the recordings they translate
+/// (`VICTORY_VIEW_CACHE=1`; off by default): proposal 3, phase F1a. A thread made ~21,700 views
+/// a frame in lists' tables and started over ~82 times a frame (h5, run S1), while the fresh
+/// tables of a minute held only ~2,100 different views of resources (census C2).
+fn view_cache() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_CACHE").is_some_and(|v| v == "1"))
+}
+
+/// Views kept across recordings found and used, found stale, made, and the times a thread's
+/// kept views were all started over: since the last line of the log ([`list_views_line`]).
+static VIEW_CACHE_COUNTS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// A view that may be kept across recordings: of a title texture that has a host copy (not of
+/// memory, not a buffer, not a constant buffer).
+fn keepable(view: &View) -> bool {
+    match view {
+        View::Shader(resource, _) => crate::resource::made_copy(*resource as crate::object::This).is_some(),
+        _ => false,
+    }
+}
+
+/// Whether a kept view still shows the host copy its title texture has now: a texture made
+/// again (new bytes, other size) has a new copy, and the view is made again.
+fn still_shows(made: &ListView) -> bool {
+    let View::Shader(resource, _) = &made.view else { return false };
+    let Some(copy) = crate::resource::made_copy(*resource as crate::object::This) else {
+        return false;
+    };
+    made.kept.as_ref().is_some_and(|kept| windows::core::Interface::as_raw(kept) == windows::core::Interface::as_raw(&copy.texture))
+}
+
 thread_local! {
     static LIST_VIEWS: std::cell::RefCell<Option<ListViews>> = const { std::cell::RefCell::new(None) };
 }
@@ -8337,10 +8420,15 @@ thread_local! {
 /// Notes what is known of the record `words` in `recording`.
 pub(crate) fn note_listed(recording: u64, words: [u32; 3], listed: Listed) {
     LIST_VIEWS.with(|views| {
-        if let Some(views) = views.borrow_mut().as_mut()
-            && let Some(made) = views.made.get_mut(&(recording, words))
-        {
-            made.listed = listed;
+        if let Some(views) = views.borrow_mut().as_mut() {
+            let visit = views.visit;
+            if let Some(made) = views.made.get_mut(&(recording, words)) {
+                made.listed = listed;
+            } else if let Some(made) = views.made.get_mut(&(ListViews::KEPT_ACROSS, words)) {
+                // What is known of a kept view holds for this visit only.
+                made.listed = listed;
+                made.visit = visit;
+            }
         }
     });
 }
