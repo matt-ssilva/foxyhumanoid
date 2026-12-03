@@ -4733,6 +4733,8 @@ impl HostHeap {
         if let Some(old) = self.write_constant_slot(host, buffer, buffer_gpu, holds.then_some(buffer), (index, gpu, size)) {
             crate::host::retire_resource(old);
         }
+        // (The card's steps write their slots here when the sender does, `VICTORY_OFF_LINE`.)
+        self.snap_entry(index, buffer, gpu, size);
     }
 
     /// As [`HostHeap::constant_at`], deferring any replaced COM resource
