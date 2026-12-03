@@ -58,9 +58,14 @@ pub(crate) const CREATED: usize = 1;
 pub(crate) const CONSTANT: usize = 2;
 pub(crate) const NULL: usize = 3;
 
+// Initialisers of the statics below, each used where a fresh counter is made (not shared).
+#[allow(clippy::declare_interior_mutable_const)]
 const ZERO: AtomicU64 = AtomicU64::new(0);
+#[allow(clippy::declare_interior_mutable_const)]
 const ROW: [AtomicU64; N] = [ZERO; N];
+#[allow(clippy::declare_interior_mutable_const)]
 const ROW3: [AtomicU64; 3] = [ZERO; 3];
+#[allow(clippy::declare_interior_mutable_const)]
 const ROWT: [AtomicU64; N + 1] = [ZERO; N + 1];
 /// The class of an entry with no view.
 pub(crate) const NONE: usize = N;
