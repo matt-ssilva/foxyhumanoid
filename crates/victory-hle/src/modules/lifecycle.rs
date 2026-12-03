@@ -242,8 +242,8 @@ fn hook(hwnd: HWND) {
     label(hwnd);
 }
 
-/// The build of the layer, set when it is compiled (`FOXYCAT_BUILD`, e.g. `perf6`).
-pub const BUILD: &str = match option_env!("FOXYCAT_BUILD") {
+/// The build of the layer, set when it is compiled (`FOXYHUMANOID_BUILD`, e.g. `perf6`).
+pub const BUILD: &str = match option_env!("FOXYHUMANOID_BUILD") {
     Some(build) => build,
     None => "dev",
 };
@@ -262,11 +262,11 @@ fn label(hwnd: HWND) {
         if !caption.is_empty() {
             caption.extend(" \u{2014} ".encode_utf16());
         }
-        caption.extend(format!("foxycat {BUILD}").encode_utf16());
+        caption.extend(format!("foxyhumanoid {BUILD}").encode_utf16());
         caption.push(0);
         wm::SetWindowTextW(hwnd, caption.as_ptr());
     }
-    tracing::info!(build = BUILD, "foxycat build named in the title window's caption");
+    tracing::info!(build = BUILD, "foxyhumanoid build named in the title window's caption");
 }
 
 /// The console does not sleep while a title runs; Windows does, and a

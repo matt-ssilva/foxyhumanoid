@@ -10,7 +10,7 @@
 set -e
 here=$(cd "$(dirname "$0")/.." && pwd)
 api=${MONO_API:-/usr/lib/mono/4.5-api}
-out=${1:-$here/target/Foxydillo.exe}
+out=${1:-$here/target/Foxyhumanoid.exe}
 mkdir -p "$(dirname "$out")"
 mcs -nologo -noconfig -nostdlib+ -target:winexe -platform:x64 -optimize+ \
   -lib:"$api" -r:mscorlib.dll -r:System.dll -r:System.Core.dll \

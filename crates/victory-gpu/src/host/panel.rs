@@ -53,7 +53,7 @@ pub(crate) fn started() -> Instant {
     static AT: OnceLock<Instant> = OnceLock::new();
     *AT.get_or_init(|| {
         // This line's time is the clock's zero: the clock on the screen plus it is the log's time.
-        tracing::info!(build = option_env!("FOXYCAT_BUILD").unwrap_or("DEV"), "the clock on the screen counts from here (VICTORY_CLOCK)");
+        tracing::info!(build = option_env!("FOXYHUMANOID_BUILD").unwrap_or("DEV"), "the clock on the screen counts from here (VICTORY_CLOCK)");
         Instant::now()
     })
 }
@@ -62,8 +62,8 @@ pub(crate) fn started() -> Instant {
 pub(crate) fn clock_line() -> String {
     let s = started().elapsed().as_secs();
     format!(
-        "FOXYCAT {}  {:02}:{:02}:{:02}  F {}",
-        option_env!("FOXYCAT_BUILD").unwrap_or("DEV"),
+        "FOXYHUMANOID {}  {:02}:{:02}:{:02}  F {}",
+        option_env!("FOXYHUMANOID_BUILD").unwrap_or("DEV"),
         s / 3600,
         s / 60 % 60,
         s % 60,

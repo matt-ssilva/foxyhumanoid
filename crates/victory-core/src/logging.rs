@@ -88,7 +88,7 @@ fn own_log() -> Option<File> {
         file,
         "# victory {} run, build {}; {}",
         env!("CARGO_PKG_VERSION"),
-        option_env!("FOXYCAT_BUILD").unwrap_or("DEV"),
+        option_env!("FOXYHUMANOID_BUILD").unwrap_or("DEV"),
         settings.join(" ")
     );
     Some(file)
