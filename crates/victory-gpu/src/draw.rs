@@ -183,7 +183,25 @@ const DEPTH_WRITE: u32 = 0x10;
 const DEPTH_READ: u32 = 0x20;
 const SHADER_RESOURCE: u32 = 0x40 | 0x80;
 
+/// Shaders whose constant buffers the d1 does not serve (`VICTORY_MIRROR_SKIP`, shader hashes
+/// as the log names them, comma-separated): bisects the d1's GPU stops (proposal 3, F1b). Runs D1
+/// and D2 (2026-12-03) stopped at the same draw, `[mesh b7a81f5b96f4ca93, pixel
+/// 43e24028d4a1faef]`, the 75th indirect execution of its list, ~54 s into the world.
+fn mirror_skipped(hash: &str) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SKIP.get_or_init(|| {
+        std::env::var("VICTORY_MIRROR_SKIP")
+            .map(|v| v.split(',').map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()).collect())
+            .unwrap_or_default()
+    })
+    .iter()
+    .any(|h| h == hash)
+}
+
 thread_local! {
+    /// While a stage's tables are walked: its shader is one the d1 leaves alone
+    /// ([`mirror_skipped`]).
+    static MIRROR_SKIPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// While a draw is prepared (`State::bind`, then its targets' states):
     /// the depth target the draw only tests (0: none, or one it writes),
     /// and whether a view its shaders read is of that same texture.
@@ -2156,11 +2174,13 @@ impl State {
         for stage in &p.stages {
             let t = stage.translated();
             STORES.set(t.stores);
+            MIRROR_SKIPPED.set(mirror_skipped(&stage.shader.hash));
             if t.stores && crate::picked::on() && crate::picked::picks(&stage.shader, &t.picks) {
                 crate::picked::runs_in(list);
             }
             let made = self.tables(list, &t.tables, compute);
             STORES.set(true);
+            MIRROR_SKIPPED.set(false);
             if made.iter().any(|m| m.1 == u32::MAX) {
                 once!("a draw whose descriptor table found no free slots is dropped");
                 return false;
@@ -4954,7 +4974,7 @@ impl State {
             }
             let mut batch = TABLE_BATCH.with(|b| std::mem::take(&mut *b.borrow_mut()));
             batch.clear();
-            let mirror_cbv = crate::descriptor::host::mirror_cbv();
+            let mirror_cbv = crate::descriptor::host::mirror_cbv() && !MIRROR_SKIPPED.get();
             let unnamed_null = crate::descriptor::host::unnamed_null();
             let mut last_copy: Option<std::sync::Arc<crate::shadow::Shadow>> = None;
             let mut last_refresh: Option<(usize, u64, u64)> = None;
