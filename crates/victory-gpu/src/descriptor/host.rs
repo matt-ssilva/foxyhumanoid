@@ -4554,6 +4554,9 @@ impl HostHeap {
         if !shadow.carded() && !mirror_pc() {
             return false;
         }
+        if !mirror_written_ok(shadow) {
+            return false;
+        }
         // F1b experiment: the d1 travou only at a scene's start (~80-150 s), when copies are new;
         // with `VICTORY_MIRROR_YOUNG=n` a copy younger than n frames is not read from.
         if shadow.age() < mirror_young() {
@@ -4604,7 +4607,7 @@ impl HostHeap {
         batch: &mut TableBatch,
     ) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        if size == 0 || (!shadow.carded() && !mirror_pc()) {
+        if size == 0 || (!shadow.carded() && !mirror_pc()) || !mirror_written_ok(shadow) {
             return false;
         }
         let at = shadow.offset(address);
@@ -8336,7 +8339,8 @@ pub(crate) fn list_views_line(frames: f64) -> String {
          texture views kept across recordings (VICTORY_VIEW_CACHE={}): {hit:.0} used, {stale:.1} stale, {put:.1} made, all started over {cleared:.2} times; \
          constant buffers of young copies left to the old path (VICTORY_MIRROR_YOUNG={}): {:.1}; \
          of memory title copies wrote (VICTORY_MIRROR_COPIED=0: {}): {:.0} ({} pieces of 256 bytes known, {} copies too long to note); \
-         views over host copies (VICTORY_MIRROR_CBV_VIEW={}): {:.0}, not on 256 bytes {:.0}",
+         views over host copies (VICTORY_MIRROR_CBV_VIEW={}): {:.0}, not on 256 bytes {:.0}; \
+         d1 candidates in copies shaders never wrote {:.0}, in written ones {:.0} (VICTORY_MIRROR_WRITTEN=0 leaves those)",
         keep_recordings(),
         u8::from(view_cache()),
         mirror_young(),
@@ -8348,6 +8352,8 @@ pub(crate) fn list_views_line(frames: f64) -> String {
         u8::from(mirror_cbv_view()),
         MIRROR_VIEW_COUNTS[0].swap(0, Relaxed) as f64 / frames,
         MIRROR_VIEW_COUNTS[1].swap(0, Relaxed) as f64 / frames,
+        MIRROR_WRITTEN_COUNTS[0].swap(0, Relaxed) as f64 / frames,
+        MIRROR_WRITTEN_COUNTS[1].swap(0, Relaxed) as f64 / frames,
     )
 }
 
@@ -8459,6 +8465,23 @@ pub(crate) fn mirror_cbv_view() -> bool {
 /// Of [`mirror_cbv_view`]: views made over host copies; constant buffers not on 256 bytes of
 /// theirs (left to the old path).
 pub(crate) static MIRROR_VIEW_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// `VICTORY_MIRROR_WRITTEN=0` (with the d1, a diagnostic): a constant buffer in a host copy that
+/// shaders were ever declared to write keeps the old path. Counted either way: the d1's constant
+/// buffers in such copies and in others ([`MIRROR_WRITTEN_COUNTS`]). Proposal 3, F1b: the d1
+/// reads the copy on the card as it is when the draw runs, the old path a snapshot taken when
+/// the submission begins; between the two only the card writes the copy.
+fn mirror_written_ok(shadow: &crate::shadow::Shadow) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    static SKIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let written = shadow.written();
+    MIRROR_WRITTEN_COUNTS[usize::from(written)].fetch_add(1, Relaxed);
+    !(written && *SKIP.get_or_init(|| std::env::var_os("VICTORY_MIRROR_WRITTEN").is_some_and(|v| v == "0")))
+}
+
+/// The d1's constant buffers in host copies shaders never were declared to write, and in
+/// copies they were ([`mirror_written_ok`]).
+pub(crate) static MIRROR_WRITTEN_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Constant buffers the d1 left to the old path for a young copy ([`mirror_young`]).
 pub(crate) static MIRROR_YOUNG_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
