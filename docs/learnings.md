@@ -90,6 +90,10 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | C3 | h15b | `VICTORY_TELL_EARLY=2`: as leituras explícitas (queries, cópias de leitura) entram antes do aviso; só a devolução do que os shaders escreveram fica para depois | 79,1 / 12,64 (a 12k: 9,02) | 9,1 | mantém o ganho (+8,2% / +6,2%) com menos risco; 4 runs de estabilidade e o teste visual do Matt antes de virar padrão |
 | C4 | h15b | igual à C3 | 84,8 / 11,80 (a 12k: 8,66) | 8,7 | **derruba o "+8%"**: mesma configuração, ~7% mais lenta que a C3; o tempo de tradução por chamada variou 7,05 → 8,44 µs (lição 41) |
 | C5 | h15b | base (aviso antecipado desligado) | 83,0 / 12,05 | 8,9 | — |
+| T1 | h15b | base | 86,3 / 11,59 | — | sem pressão de memória: as três bases sem pressão (C1, T1, SA1) deram 86,0–86,3 ms |
+| SB1 | h16 | `VICTORY_TELL_EARLY=2 VICTORY_PRESSURE=1 VICTORY_READBACK_POOL=1` | 80,2 / 12,47 (a 12k: 116,1 ms) | — | kernel (`win32u`) nas threads de tradução 13,8% → 1,5%; buffers de leitura 20,8 reaproveitados contra 2,1 criados por frame |
+| SA1 | h16 | base | 86,2 / 11,60 (a 12k: 121,7 ms) | — | — |
+| SP1 | h16 | só `VICTORY_PRESSURE=1` | **80,4 / 12,44** (a 12k: **106,8 ms, 9,36 fps**) | — | **a pressão sozinha dá o ganho** (lição 42) |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -306,4 +310,12 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     "+8%" da C2 não estava provado, e os descartes de hoje baseados numa run só (S3, S4, V1) também não estão.
     Daqui em diante: A/B intercalado com pelo menos 3 runs de cada lado, o tempo de tradução por chamada e a
     pressão de memória anotados em cada run (`scripts/series.py` no PC).
+42. **O modo "pressão de memória" deixa o jogo ~7% mais rápido** (2026-12-03, noite). Runs com pressão (natural:
+    C2, C3, C5; forçada por `VICTORY_PRESSURE=1`: SB1, SP1): 78,9–83,0 ms a 6 mil desenhos, média 80,3. Sem
+    pressão (C1, C4, T1, SA1): 84,8–86,3, média 85,8. A 12 mil desenhos, 106,8 contra 121,7 ms (SP1 × SA1). O
+    mecanismo visível: o tempo no kernel das threads de tradução cai de ~14% para ~1,5%. O que a pressão faz:
+    pré-carga de texturas a no máximo 64 MB por frame, blocos de scratch sobrando devolvidos a cada segundo,
+    pools ociosos menores, a biblioteca de pipelines salva menos vezes; qual dessas partes rende ainda não
+    foi separado. Vira padrão no launcher com `VICTORY_READBACK_POOL=1`; falta o teste visual do Matt (a
+    pré-carga de texturas limitada pode deixar textura chegar mais tarde).
 

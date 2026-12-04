@@ -548,6 +548,11 @@ namespace Foxyhumanoid
             // (learnings.md, proposta-3 8b). "Further switches" can still turn it on
             // (VICTORY_MIRROR_CBV=1, VICTORY_MIRROR_CBV_PC=0). And the card's own clocks in the log.
             "VICTORY_MIRROR=1", "VICTORY_CARD_SPANS=1",
+            // The host-memory-pressure behaviour all the time, and texture read-back buffers kept:
+            // 80.3 against 85.8 ms a frame at 6,000 draws in the runs of 2026-12-03 night (5 with
+            // pressure, 4 without; at 12,000 draws 106.8 against 121.7 ms, SP1/SA1), the translating
+            // threads' kernel time 13.8% -> 1.5% (learnings lesson 42).
+            "VICTORY_PRESSURE=1", "VICTORY_READBACK_POOL=1",
         };
 
         // Switches that do not change a shader's translation: left out of the stamp that decides
