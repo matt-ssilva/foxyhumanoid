@@ -73,6 +73,42 @@ porque emulam as chamadas de sistema; nós repassamos muitas direto ao Windows. 
 nível 3: levantar as chamadas que recebem buffers do jogo para ler (ou restringir o nível 3 às classes que o
 jogo nunca entrega ao kernel) e medir com a amostragem ligada.
 
+## 1c. O que o censo mostrou (runs CC1–CC5, 2026-12-04, h17ad…h17ed, diag, carga "parado")
+
+Por frame no mundo (médias de ~2.380 frames por run; detalhes em `learnings.md`, lição 44):
+
+| | MB por frame | Leitura |
+|---|---|---|
+| Devolvido pela GPU à memória do jogo | **8,6** | confere com a linha `landed per frame` (8,0 MB) |
+| …em blocos que o jogo nunca tocou | **6,5–6,7 (77%)** | o alvo do nível 3 |
+| …em blocos que o jogo também escreve | 1,9–2,0 | |
+| Escrito pelo jogo (achado pelo write watch e pelas guardas) | 67–84 | o lado que pesa no mensageiro |
+| …em blocos escritos na maioria dos frames | 34–40 | ficam na pergunta frame a frame |
+| …em blocos escritos só de vez em quando (~1.250 blocos por janela) | 31–37 | **o alvo do nível 2** |
+| Lido pelos refreshes | 36–46 | |
+| Vindo por stream (arquivo, DirectStorage) | 4,7–4,9 | |
+
+Onde o que a GPU escreve e o jogo nunca toca cai (sítios estáveis entre runs; endereços não):
+
+| Alocação (ponto do exe) | Tipo | MB/frame | O jogo lê? |
+|---|---|---|---|
+| title+0x5eb1fc2, 1.712 MB | reserva write-combined (views) | 3,2 | não amostrado (views ficam fora da amostragem) |
+| title+0x1e1d4db, 1.339 MB | write-combined | 2,0 | **0 de 13.321 amostras** (CC5) |
+| title+0x1e8649f, 194 MB | heap de 32 bits | 1,3 | não amostrado |
+| title+0x1e1d186, 1.218 MB | privada | 0,1–0,2 | **sim: 107 de 776** (CC5), 69 de 841 (CC3) |
+
+**O que isso muda no desenho:**
+- **Nível 3 (volta):** começar pelas alocações medidas como nunca lidas (a write-combined de 1.339 MB),
+  com a proteção de página como rede de segurança e não como pulo cego (no upstream, deixar tudo o
+  que ia para memória write-combined na placa escureceu cutscenes: resultados pequenos lidos de volta). A
+  alocação privada continua devolvendo. Antes de cobrir a reserva de 1.712 MB e o heap de 32 bits, a
+  amostragem precisa aprender views (a mesma página física em vários endereços).
+- **Nível 2 (inventário):** o maior pedaço de CPU está no lado do jogo: metade do que ele escreve está
+  em blocos que passam a maior parte da janela parados. Eles saem da pergunta frame a frame e passam a
+  ser vigiados por falha de página.
+- Os números são de build de diagnóstico com perfil, e a amostragem de leitura custa caro (CC5 a 9,8
+  fps): ela fica só no diagnóstico.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |

@@ -97,6 +97,11 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | G1 | h14bd (diag) | `VICTORY_GPU_TIMING=1` + DRED light | — | — | não mede: o tempo por comando precisa das notas do DRED completo (`dred_on()` é falso com `light`) |
 | G2 | h14bd (diag) | `VICTORY_GPU_TIMING=1 VICTORY_D3D12_DRED=1`: **mapa da GPU por comando** | — | — | comandos do jogo somam ~55 ms por frame (a ~5 mil desenhos): execuções indiretas 36 ms em ~4.800, dispatches 12,5 ms em ~1.150, malhas 2,9, desenhos 1,6, cópias de alias 1,5. Cauda longa (1.197 tipos). Os maiores: `CS_Gather_Classified` (776d835da5ffa646) 4,45 ms, `CS_ProjDecalReduceClassification_Scalarized` (1f1fbd86759b3da2) 4,13 ms, `PS_CompositeIndirectDrawBlend` (e732…/456f02b52910aabc) 2,2 ms, `CS_RayMiss` (06bb6e728c7c99bf) 1,35 ms. O resto do trabalho da placa (~25–30 ms) são passes nossos (~650 hashes e ~400 comparações por frame) e as filas |
 | L1 | h16 | padrão novo + `VICTORY_LEAVE_OUT` com as duas classificações de decal (8,6 ms de GPU) | 79,7 / 12,55 (a 12k: 109,5 ms) | — | **sem ganho** contra a SP1 (80,4 / 106,8): cortar GPU não paga enquanto a CPU segura o frame (lição 43) |
+| CC1 | h17ad (diag) | `VICTORY_CACHE2=1`: **censo do cache novo** (nível 1, só conta) | 84,5 / 11,84 (diag, com perfil) | 8,9 | por frame no mundo: a GPU pousa **8,6 MB** na memória do jogo, **6,6 MB (77%) em blocos que o jogo nunca tocou**; o jogo escreve 76 MB (37,7 em blocos escritos na maioria dos frames, 34,5 nos de vez em quando); refreshes leem 42 MB; stream 4,8 MB. 422 alocações com o ponto do exe. Confere com a linha `landed per frame` (8,0 MB) |
+| CC2 | h17ad | CC1 + `VICTORY_CACHE2_READS=16` (amostragem de leitura) | — | — | 469 leituras do jogo em 2.352 blocos amostrados, mas 1.748 tocados antes por nós: a medida ficava censurada (corrigido na h17bd) |
+| CC3 | h17bd | CC2, blocos tocados por nós ficam sem acesso de novo | — | — | só uma alocação amostrável (privada, não write-combined, title+0x1e1d186): o jogo leu 69 de 841 |
+| CC4 | h17cd | `VICTORY_CACHE2_READS=8 VICTORY_CACHE2_READS_WC=1` | — | — | **caiu** (0xC0000005 aos 2:55): leitura do jogo num bloco que outra thread acabara de devolver; o tratador deixou passar (corrigido na h17ed, lição 44) |
+| CC5 | h17ed | igual à CC4 | 102 / 9,8 (diag; a amostragem custa) | — | sem queda, 13 acessos refeitos. **Na alocação write-combined de 1.339 MB (title+0x1e1d4db) o jogo leu 0 de 13.321 amostras**; na privada de 1.218 MB (title+0x1e1d186), 107 de 776 |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -326,4 +331,13 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     mil desenhos). A placa segue ~88% ocupada porque espera a thread de envio entre submissões, não porque o
     trabalho dela seja o caminho crítico. Próximo alvo: a thread de envio (~60–75 ms por frame de preparo) e a
     tradução; cortes de GPU só depois. Ressalva: não confirmei no log que os dois pipelines saíram de fato.
+
+44. **O censo do cache novo (CC1–CC5, 2026-12-04) mede o que os níveis 2 e 3 vão mudar.** Da devolução
+    (8,6 MB por frame) 77% cai em blocos que o jogo nunca tocou, e boa parte disso em memória
+    write-combined, onde o jogo leu 0 de 13.321 amostras; numa alocação comum ele lê 14% do que a GPU
+    escreve. O trabalho do mensageiro é dominado pelo lado do jogo: 67–84 MB escritos por frame achados pelo
+    write watch, metade em blocos escritos só de vez em quando (o alvo do nível 2). Duas lições de método:
+    (1) amostrar leituras deixando páginas sem acesso exige que **toda** falha num bloco já amostrado e
+    acessível de novo seja refeita, porque outra thread pode ter devolvido o bloco entre a falha e o
+    tratador (CC4 caiu assim); (2) nossos próprios acessos censuram a medida se devolvem o bloco de vez.
 
