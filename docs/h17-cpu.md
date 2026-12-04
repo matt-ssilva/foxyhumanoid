@@ -1,0 +1,100 @@
+# h17 — o pacote da CPU
+
+Escrito em 2026-12-04, antes de qualquer código. Convenção: [V] medido ou lido no código; [I] inferência;
+[E] lido no código ou nos textos do Ryujinx/yuzu (só ideias; nenhum código copiado).
+
+Regra desta build (roadmap §2, decisão do Matt): o paradigma inteiro numa build, cada peça atrás do seu
+interruptor, desligado por padrão. Teste: tudo ligado contra tudo desligado (3+3 intercalado); depois
+desligar uma peça por vez conforme for preciso, ou ao meio se algo quebrar. Cada peça falha alto, com o
+lugar e o dado, na build de diagnóstico (h17d).
+
+---
+
+## 0. Por que este pacote
+
+- A CPU está cheia no total: ~9,3 dos 12 processadores lógicos (lição 21). Só tirar trabalho vira fps.
+- O bench (SP1, com pressão) dá ~54 ms fixos + ~4,4 ms por mil desenhos [I: reta entre 6 e 12 mil].
+  A 6 mil desenhos, dois terços do frame não dependem dos desenhos.
+- A parte fixa é coerência de memória: write watch 16,8 ms, conferência dos refreshes 18,5 ms, devolução
+  do que os shaders escrevem ~25 ms, plano da submissão ~25 ms (lição 39) [V].
+- A parte por desenho é a tradução: `State::tables` 69% das threads de tradução, 83% disso no caminho
+  fresco, 6–8× o direto (proposta 3, §1) [V].
+
+## 1. As peças
+
+| # | Peça (analogia) | Interruptor | O que muda | Onde | Falha alto quando |
+|---|---|---|---|---|---|
+| 0 | Censo das gavetas | `VICTORY_MEM_CENSUS=1` (h17d) | por cópia de memória do jogo e por alocação (ponto do exe que alocou, tamanho, atributos): MB por frame que a CPU escreve, que a GPU escreve, que a CPU lê depois da GPU; classifica em só-GPU, upload, estático, CPU-lê. Também mede o laço de espera do jogo (thread, endereço, tempo) | `watch.rs`, `shadow.rs`, `host.rs` (refresh e devolução), `texback.rs` | — (só conta) |
+| 1 | Armários fixos | `VICTORY_SCRATCH_FIXED=<MB>` | os blocos de scratch são criados na abertura e nunca devolvidos nem criados no meio do jogo; acabou, cai no caminho antigo e registra | `take_chunk`, `residency.rs` | um bloco criado depois do mundo carregar |
+| 2 | Mensageiro, volta (B1) | `VICTORY_LAZY_BACK=1` | o que a GPU escreve fica anotado por intervalo com o número da cerca, e não volta no pouso; a página do jogo fica sem acesso. Na primeira leitura ou escrita da CPU: espera a cerca, devolve só aquele trecho alinhado à página, devolve a proteção normal. Intervalo que falha todo frame vira "CPU-lê" e passa a ser devolvido no lote, como hoje | `relay_land`, `read_backs`, `defer_copy`, `watch.rs` (guarda sem acesso) | na h17d, os bytes devolvidos sob demanda não batem com os da GPU; falhas por frame acima do limite |
+| 3 | Mensageiro, inventário (E1) | `VICTORY_WATCH_CLASS=1` | cópia sem escrita da CPU por N submissões vira "estática": sai da pergunta ao write watch e da conferência do diário, e a página fica somente leitura (a primeira escrita gera falha de página e a cópia volta a "upload"). A pergunta frame a frame fica só para o que muda todo frame | `watch.rs` (`ask_ahead`, diário), `host.rs` (`flush_all`) | na h17d, hash de uma cópia estática mudou sem a falha ter disparado |
+| 4 | Mensageiro, rota | `VICTORY_PLAN_REUSE=1` | o plano da submissão (passos na placa, cópias, voos) é guardado pela forma da submissão e reaproveitado quando ela se repete; conferência barata antes de usar | `host.rs` (preparação da submissão) | plano reaproveitado diferente do recalculado (h17d calcula os dois em 1 de cada 64) |
+| 5 | Tradutores, estados | `VICTORY_READY_BARRIERS=1` (F3) | o `readable` por desenho (18% das tabelas) passa a seguir as barreiras do próprio jogo em vez de conferir cada recurso | `draw.rs` (`readable`) | recurso usado num estado que a barreira do jogo não deu (conferido na h17d) |
+| 6 | Tradutores, formulário pronto | `VICTORY_TVT=1` (F1c) | (a) tradutor: SRV cru, estruturado e UAV de buffer ganham o caminho pela `SLOT_BVT`, como o CBV da d1; o shader carrega os dois caminhos e a camada escolhe por slot. (b) buffers placed: entrada na BVT (view crua da cópia, deslocamento, tamanho) em vez de `make_twinned`/`buffer_srv`. (c) CBV de tabela fresca: entrada de snapshot na BVT (o caminho das MS3–MS6) sem `CreateConstantBufferView`. (d) views de recurso: cache persistente (~2 mil distintas) e a TVT por slot do jogo; as tabelas deixam de ser frescas | `victory-shader` `lower.rs` (`bvt_entry`), `descriptor/host.rs` (`make_listed_into`, `constant_at*`), `draw.rs` (`tables`) | TVT apontando para view liberada (na escrita); entrada da BVT fora da cópia |
+| 7 | Funcionário na porta | depois do censo | decide pelo que o censo mostrar: quanto tempo o laço gasta e o que ele espera. Possíveis: avisar antes o valor que ele espera; laço com `pause` no lugar do laço seco (patch local, nunca no repositório público) | — | — |
+| — | Corredor | (2) + (3) | sai junto com a volta e o inventário; o censo mede MB por frame antes e depois | — | — |
+
+Só a peça 6(a) muda o tradutor, então a h17 pede uma preparação de ~1 h, uma vez. Ligar e desligar
+`VICTORY_TVT` depois não pede outra, porque o shader sempre carrega os dois caminhos.
+
+Fora da h17: F2 (amostradores por índice, muda o tradutor, ganho −5 a −10% [I]) espera o censo dos
+amostradores distintos.
+
+## 2. O paralelo com Ryujinx e yuzu [E]
+
+| Peça | O que eles fazem | O que usamos |
+|---|---|---|
+| Volta (B1) | Ryujinx: a escrita da GPU só é anotada numa lista de intervalos modificados, com o número da sincronia; nada volta na hora. No ponto de sincronia a devolução é "armada" como ação de acesso na página, e só roda quando o jogo toca aquelas páginas: espera a sincronia, devolve os trechos que se sobrepõem, alinhados à página. | o desenho do B1: lista de intervalos com cerca, devolução por falha, alinhada à página |
+| Volta (B1) | Ryujinx (PR 6794): devolução preventiva de páginas que costumam ser lidas, para a leitura sair mais rápido; com o pendente "tirar a página da devolução preventiva se não for lida depois de N cópias". | a promoção a "CPU-lê" e a volta a preguiçoso quando para de ser lida |
+| Volta (B1) | Ryujinx (PR 2971): escrita da CPU num trecho que a GPU modificou e ainda não devolveu é tratada como corrida; "a GPU sempre ganha", e o dado da CPU é ignorado até a devolução. | com página sem acesso a escrita da CPU também falha: devolvemos o da GPU antes e deixamos a escrita seguir (ordem do console) |
+| Inventário (E1) | yuzu: estado por página de 4 KiB em vetores de bits (CPU modificou, GPU modificou); só as páginas modificadas sobem (1 byte mudado num buffer de 512 KiB sobe 4 KiB). Ryujinx: buffers acima de 4 KiB com rastreio por região, abaixo com um só; trechos sujos juntados se o vão for menor que uma página. | o resumo por página no lugar da conferência cópia a cópia; granularidade por tamanho da cópia |
+| Inventário (E1) | yuzu: escritas da CPU em páginas que a GPU está usando ficam "em cache" até a lista de comandos terminar (corrigiu geometria piscando). | ideia guardada para a corrida da d1 |
+| Tradutores (F1c) | Ryujinx: o pool de texturas guarda o objeto do host por índice do descritor e só relê entradas quando o rastreio de memória vê a CPU escrever o pool; um cache de descritores com comparação larga deixa a invalidação barata. yuzu: textura escrita pela CPU fica marcada como suja, não é removida, e as views ficam em cache. | a TVT: view persistente por slot do jogo, refeita só quando o jogo escreve aquele slot |
+| Rota | — (a submissão deles é outra) | — |
+| Porta | eles interceptam as esperas porque traduzem o código da CPU; nós rodamos o código do jogo direto | só a forma de sinalizar a sincronia |
+
+Lição de processo deles que vale para nós: o ganho grande do yuzu veio de reescrever o cache de buffers
+inteiro (até 84% na RTX 3070 em OpenGL, no texto do lançamento), e não de ajustes pequenos.
+
+## 3. Critérios (escritos antes do teste)
+
+**O pacote, tudo ligado contra tudo desligado (3+3 intercalado, release, mesma carga):**
+- fps a 6 mil desenhos: média **≥ +15%**;
+- nenhum travamento em 3 runs; nenhum defeito visual novo grave (o Matt olha);
+- CPU do processo (linha `process:`) menor.
+
+**Cada peça, quando for preciso decidir (desligando uma por vez):**
+
+| Peça | Critério |
+|---|---|
+| Armários | nenhum bloco criado depois do mundo carregar; kernel das threads de tradução ≤ 2% |
+| Volta (B1) | devolução por frame **−50%**; falhas de página por frame ≤ 200 |
+| Inventário (E1) | write watch + conferência por frame **−50%** |
+| Rota | preparo do plano por frame **−50%** |
+| Estados (F3) | `readable` por chamada **−50%** |
+| Formulário pronto (F1c) | tradução por chamada **−30%**; GPU ≤ +5% |
+
+Peça que não bater o seu critério e não pesar no pacote é desligada e vai para os descartes com o número.
+
+## 4. Ordem do código
+
+1. Censo (dá os números de 2, 3 e 7).
+2. Armários.
+3. Volta (B1).
+4. Inventário (E1).
+5. Rota.
+6. Estados (F3).
+7. Formulário pronto (F1c): o tradutor primeiro, testado aqui (testes e validação dos shaders), antes de ir
+   ao PC.
+8. Porta, pelo que o censo mostrar.
+9. h17 e h17d, SHA-256 conferido, preparação de ~1 h, A/B.
+
+## Fontes
+
+- Ryujinx `Buffer.cs` (1.1.1235): https://git.dawidpotocki.com/mirror/ryujinx/plain/src/Ryujinx.Graphics.Gpu/Memory/Buffer.cs?h=1.1.1235
+- Ryujinx PR 2971 (devolução de texturas por sincronia, "a GPU sempre ganha"): https://github.com/Ryujinx/Ryujinx/pull/2971
+- Ryujinx PR 6794 (devolução preventiva): https://bytes.keithhacks.cyou/etc/ryujinx-mirror/commits/commit/b45a81458a0b48acd519ce280c7b8f3970e0ffed/src?page=2
+- Ryujinx `TexturePool.cs` / `Pool.cs`: https://git.dawidpotocki.com/mirror/ryujinx/plain/Ryujinx.Graphics.Gpu/Image/TexturePool.cs?h=1.1.711
+- Ryujinx "descriptor cache for faster pool invalidation" (#1977): https://bytes.keithhacks.cyou/etc/ryujinx-mirror/commits/commit/c805542b29975b0d9bf3ea324526f62cfe4331bf/Ryujinx.Graphics.Gpu/Image
+- yuzu, Buffer Cache Rewrite: https://yuzu-mirror.github.io/entry/yuzu-bcr
+- yuzu, "buffer_base: Add support for cached CPU writes": https://forge.k3s.fr/mirrors/suyu/commit/9d8ca6cc4a6994e2fd7bf1628fee8615a45d2e45.patch

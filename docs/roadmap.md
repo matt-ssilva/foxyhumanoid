@@ -76,6 +76,7 @@ Atualizado em 2026-12-04 ~07:00, depois da noite de runs B1–B2, C1–C5, T1, S
 | **2.1** Gaps | v1 + §0; **corrigido hoje**: a CPU está saturada no total (lição 21); escrita direta na VRAM existe no Windows 10 pelo NVAPI (lição 16), mas o ReBAR não vale para o exe (lição 31) | Proposta 3 (`proposta-3-indirecao.md`) |
 | **2.2** Referências | v1 + NVAPI (CPU-visible vidmem), barreiras modernas (layouts válidos na fila de compute), Xenia/vkd3d-proton como precedentes da proposta 3 | — |
 | **Ideia E** | **Descartada com dado**: 2.314 de 2.314 shaders com o bitcode trocado por `NOBC` | — |
+| **h17** (pacote da CPU) | Plano escrito: `h17-cpu.md` (sete peças, cada uma num interruptor; critérios antes do teste) | Código: censo primeiro |
 | **Proposta 3** (indireção total) | F0 (censo) feito; F1a feita e desligada (ganho pequeno, V1); F1b: o caminho pela BVT foi **validado** (4 de 4, MS3–MS6) | **F1c** (BVT de buffers placed, tradutor): liberada pelo teste da BVT |
 | **Travamento da d1** | Não resolvido: travou em 10 de 15 runs com a d1; 7 hipóteses descartadas; a causa está nos bytes lidos ao vivo da cópia, não no caminho (lição 38) | d1 desligada; religar só achando o que muda a cópia na placa durante a submissão |
 | **Proposta 4** (VRAM pelo NVAPI) | Código na h5 (`VICTORY_CVV`); tabelas na VRAM pioram (S2), scratch neutro (S3) | Parada até o Matt dizer o que o "Resizable BAR" do painel da NVIDIA mostra |
