@@ -727,6 +727,21 @@ pub(crate) fn trail(what: impl FnOnce() -> String) {
     trail.push_back(entry);
 }
 
+/// `VICTORY_TELL_EARLY=1` (a probe of where the frame waits): landing tells
+/// the title the card is done (its bottom-of-pipe writes, its fence signals)
+/// before it copies what the shaders wrote back into title memory, not
+/// after. The title may then read such a range before it is back: wrong
+/// bytes, not a fault. Whether the time the title waits on our landing is
+/// in the frame (the title spins ~1 core on something; the card stands
+/// ~15 ms a frame with the title not having submitted).
+fn tell_early() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TELL_EARLY").is_some_and(|v| v == "1"))
+}
+
+/// Writes and signals told before the copy back ([`tell_early`]).
+static TOLD_EARLY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// What the submitting thread is doing (0 nothing: between submissions,
 /// 1 preparing one, 2 waiting for the card to run it, 3 copying back what
 /// it wrote), the lists of that submission, and since when ([`now_us`]).
@@ -887,8 +902,11 @@ fn card_clock_line(frames: f64, ms: f64) {
     tracing::info!(
         "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
          {behind:.1} ms of that while the submitting thread was working (the card idle behind us), the rest while the title \
-         had not submitted; the submitting thread stood waiting for the card {stood:.1} ms",
-        if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 }
+         had not submitted; the submitting thread stood waiting for the card {stood:.1} ms; \
+         told before the copy back (VICTORY_TELL_EARLY={}): {:.1}",
+        if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 },
+        u8::from(tell_early()),
+        TOLD_EARLY.swap(0, Ordering::Relaxed) as f64 / frames
     );
 }
 
@@ -6160,6 +6178,29 @@ impl Host {
     /// is complete before the title is told anything.
     fn relay_land(&self, items: Vec<Late>, fetch: &mut Option<RelayFetch>) {
         let landing = std::time::Instant::now();
+        // `VICTORY_TELL_EARLY=1`: the bottom-of-pipe writes and fence signals
+        // first, then what the shaders wrote into title memory (a probe:
+        // the title may read those ranges before they are back).
+        let items = if tell_early() {
+            let _part = crate::timeline::span("landing: the title told first (VICTORY_TELL_EARLY)");
+            let mut runs = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Late::Write(at, what, bytes) => {
+                        what.write(at as *mut u8, bytes);
+                        TOLD_EARLY.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Late::Signal(fence, value) => {
+                        crate::fence::set(fence as crate::object::This, value);
+                        TOLD_EARLY.fetch_add(1, Ordering::Relaxed);
+                    }
+                    run => runs.push(run),
+                }
+            }
+            runs
+        } else {
+            items
+        };
         let mut stage = crate::timeline::span("landing: what is to be looked through");
         {
             let flights: Vec<&Flight> = items
