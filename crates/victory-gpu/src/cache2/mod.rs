@@ -246,13 +246,14 @@ pub(crate) fn line(frames: f64) {
     });
     if crate::watch::read_samples() != 0 {
         use std::sync::atomic::Ordering::Relaxed;
-        let [title, ours, writes, made, timed, ours_only] =
-            [0, 1, 2, 3, 4, 5].map(|i| crate::watch::READ_SAMPLE[i].load(Relaxed));
+        let [title, ours, writes, made, timed, ours_only, again] =
+            [0, 1, 2, 3, 4, 5, 6].map(|i| crate::watch::READ_SAMPLE[i].load(Relaxed));
         tracing::info!(
             "new copy cache census of reads (VICTORY_CACHE2_READS=1 in {}), since the start: {made} blocks shaders \
              wrote made unreadable for a moment, {title} read by the title before they were given back, {ours} touches \
              of ours (the block made unreadable again after each), {writes} written, {timed} given back untouched, \
-             {ours_only} given back touched by us alone",
+             {ours_only} given back touched by us alone, {again} accesses made again after another thread \
+             gave the block back",
             crate::watch::read_samples()
         );
     }

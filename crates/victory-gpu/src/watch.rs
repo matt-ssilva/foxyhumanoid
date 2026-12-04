@@ -3621,6 +3621,13 @@ const SAMPLE_MOST: usize = 64;
 /// Blocks we made unreadable, a bit each (set before the protection,
 /// cleared after it is given back).
 static UNREADABLE: Bits = Bits::new();
+/// Blocks made unreadable at least once (cleared when the title frees them):
+/// an access that faulted in one and finds it accessible again by the time
+/// the handler looks was given back meanwhile, by another thread, and is
+/// made again ([`accessible_again`]). Without it that access fell through to
+/// the crash reporter (run CC4, 2026-12-04: a read of the title's at
+/// 0x9201b084c, the page read-write again in the report).
+static WAS_UNREADABLE: Bits = Bits::new();
 /// Of those, the frame each was made so and the protection it had.
 static UNREADABLE_SINCE: Mutex<BTreeMap<usize, (u64, u32)>> = Mutex::new(BTreeMap::new());
 /// Blocks shaders' bytes landed in, picked to be made unreadable at the next
@@ -3628,8 +3635,9 @@ static UNREADABLE_SINCE: Mutex<BTreeMap<usize, (u64, u32)>> = Mutex::new(BTreeMa
 static TO_SAMPLE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// Since the start: reads of the title's that faulted in such a block, ours,
 /// writes (anyone's), blocks made unreadable, given back by time untouched,
-/// given back by time after only our own touches.
-pub(crate) static READ_SAMPLE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// given back by time after only our own touches, accesses made again after
+/// another thread gave the block back ([`accessible_again`]).
+pub(crate) static READ_SAMPLE: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 /// Blocks given back for an access of ours, made unreadable again at the next
 /// look while their time lasts (the frame they were first made so): else a
 /// read of the title's after ours would never be seen.
@@ -3731,6 +3739,7 @@ fn make_unreadable(block: usize, frame: u64) -> bool {
     }
     let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
     // The bit before the protection: who faults in between finds it.
+    WAS_UNREADABLE.set(block);
     UNREADABLE.set(block);
     since.insert(block, (frame, info.Protect));
     let mut old = 0;
@@ -3807,6 +3816,9 @@ fn forget_unreadable(at: usize, len: usize) {
         UNREADABLE.clear(block);
     }
     drop(since);
+    if len != 0 {
+        (first..last).for_each(|block| WAS_UNREADABLE.clear(block));
+    }
     let mut again = SAMPLE_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
     let gone: Vec<usize> = again.range(first..last).map(|(&b, _)| b).filter(|&b| len != 0 || b == first).collect();
     for block in gone {
@@ -3855,6 +3867,27 @@ fn unreadable_fault(at: usize, read: bool, title: bool) -> bool {
         }
     }
     true
+}
+
+/// Whether an access that faulted at `at` (`write`: a write) finds a block
+/// the census of reads once made unreadable accessible again: given back by
+/// another thread between the fault and this look, so it can be made again.
+fn accessible_again(at: usize, write: bool) -> bool {
+    use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, VirtualQuery};
+    if read_samples() == 0 || !WAS_UNREADABLE.any(at / BLOCK, at / BLOCK + 1) || UNREADABLE.any(at / BLOCK, at / BLOCK + 1) {
+        return false;
+    }
+    // SAFETY: plain data filled in by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+    if n == 0 || info.State != MEM_COMMIT || info.Protect & PAGE_GUARD != 0 {
+        return false;
+    }
+    // The access rights, without the cache modifiers: read-only, read-write,
+    // write-copy and their executable forms.
+    let rights = info.Protect & 0xff;
+    if write { matches!(rights, 0x04 | 0x08 | 0x40 | 0x80) } else { matches!(rights, 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80) }
 }
 
 /// Whether `code` lies in our own image (the layer's), not the title's or a
@@ -3925,6 +3958,14 @@ pub(crate) fn install() {
             if unreadable_fault(r.ExceptionInformation[1], r.ExceptionInformation[0] == READ, title) {
                 return EXCEPTION_CONTINUE_EXECUTION;
             }
+        }
+        if r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+            && r.NumberParameters >= 2
+            && r.ExceptionInformation[0] != 8
+            && accessible_again(r.ExceptionInformation[1], r.ExceptionInformation[0] == WRITE)
+        {
+            READ_SAMPLE[6].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
         if r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
             || r.NumberParameters < 2
