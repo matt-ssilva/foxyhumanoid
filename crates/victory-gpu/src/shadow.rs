@@ -690,7 +690,9 @@ pub(crate) fn card_dirty(sent_as: u64) -> Vec<(Arc<Shadow>, Vec<(usize, usize)>)
     let mut touched = std::mem::take(&mut *TOUCHED.lock().unwrap_or_else(|e| e.into_inner()));
     touched.sort_unstable_by_key(|weak| weak.as_ptr() as usize);
     touched.dedup_by(|a, b| a.ptr_eq(b));
-    let fetched = RELAY_FETCHED.load(Ordering::Acquire);
+    // (A lazy writer's bringing back merges a fetch taken after an older send:
+    // `crate::lazyback::oldest_send`.)
+    let fetched = RELAY_FETCHED.load(Ordering::Acquire).min(crate::lazyback::oldest_send());
     for weak in touched {
         let Some(shadow) = weak.upgrade() else {
             continue;
@@ -3888,6 +3890,19 @@ impl Shadow {
         list.defer_gpu_write(self, address as usize, len as usize);
     }
 
+    /// Whether the lazy copy-back may leave what shaders write in it on the
+    /// card (`crate::lazyback`): a copy in the card's memory of a title
+    /// buffer (not a window, not mapped, not in place) whose memory is all
+    /// write-combined.
+    pub(crate) fn lazy_fit(&self) -> bool {
+        self.card.is_some() && self.place.is_none() && !self.window && !self.mapped && self.write_combined()
+    }
+
+    /// Of a copy in the card's memory: the size of its card side (0 if none).
+    pub(crate) fn card_size(&self) -> u64 {
+        self.card.as_ref().map_or(0, |c| c.size)
+    }
+
     /// Whether all of the copy's title memory was asked for write-combined
     /// ([`title_memory_write_combined`]); found once.
     fn write_combined(&self) -> bool {
@@ -5881,6 +5896,10 @@ fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), 
 
 /// A title buffer exists at `start` (`len` bytes).
 pub(crate) fn register(resource: usize, start: u64, len: u64) {
+    // A lazy copy over the same memory comes back first (`crate::lazyback`).
+    if crate::lazyback::on() {
+        crate::lazyback::aliased(start as usize, len as usize);
+    }
     buffers().insert(
         (start, resource),
         Entry {
@@ -5892,7 +5911,24 @@ pub(crate) fn register(resource: usize, start: u64, len: u64) {
 
 /// The title released it; lists that still hold its copy keep it alive.
 pub(crate) fn unregister(resource: usize, start: u64) {
+    // What the lazy copy-back left on the card in it comes back first: the
+    // memory may be someone else's next.
+    if crate::lazyback::on() {
+        let end = buffers_read().get(&(start, resource)).map(|e| e.end);
+        if let Some(end) = end {
+            crate::lazyback::need(start as usize, (end - start) as usize, crate::lazyback::Who::Release);
+        }
+    }
     buffers().remove(&(start, resource));
+}
+
+/// Whether title memory `[start, start + len)` is one title buffer's alone: no
+/// other title buffer (placed buffers may share memory) and no copy found by
+/// address lies over any of it (`crate::lazyback`).
+pub(crate) fn alone(start: u64, len: u64) -> bool {
+    let end = start + len;
+    let over = buffers_read().range(..(end, usize::MAX)).filter(|(k, e)| k.0 < end && e.end > start).count();
+    over <= 1 && !LOOSE.read().unwrap_or_else(|e| e.into_inner()).iter().any(|(&(a, l), _)| a < end && a + l > start)
 }
 
 /// The title buffer holding `address`, as (start, length), without making

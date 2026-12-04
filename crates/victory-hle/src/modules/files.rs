@@ -562,6 +562,30 @@ pub extern "system" fn ReadFile(
     done
 }
 
+/// The kernel reads the title's buffer without faulting into our handler, so
+/// a page left without access there (the lazy copy-back,
+/// `victory_gpu::kernel_will_read`) would fail the write: what is left on the
+/// card there comes back first.
+pub extern "system" fn WriteFile(
+    file: *mut c_void,
+    buffer: *const u8,
+    len: u32,
+    written: *mut u32,
+    overlapped: *mut c_void,
+) -> i32 {
+    victory_gpu::kernel_will_read(buffer as usize, len as usize);
+    host!("kernel32.dll", "WriteFile": extern "system" fn(*mut c_void, *const u8, u32, *mut u32, *mut c_void) -> i32)(
+        file, buffer, len, written, overlapped,
+    )
+}
+
+/// As [`WriteFile`]: a large write goes straight from the caller's buffer to
+/// the kernel.
+pub extern "C" fn fwrite(buffer: *const u8, size: usize, count: usize, stream: File) -> usize {
+    victory_gpu::kernel_will_read(buffer as usize, size.saturating_mul(count));
+    host!("ucrtbase.dll", "fwrite": extern "C" fn(*const u8, usize, usize, File) -> usize)(buffer, size, count, stream)
+}
+
 /// The host CRT reads large requests straight into the caller's buffer
 /// through the kernel, whose write fails on a guarded block instead of
 /// faulting into the guard. So the bytes are read beside, a chunk at a time
@@ -722,7 +746,9 @@ pub(crate) fn module() -> HleModule {
         ],
         exports: vec![
             hle_export!(ReadFile),
+            hle_export!(WriteFile),
             hle_export!(fread),
+            hle_export!(fwrite),
             hle_export!(CreateFileW),
             hle_export!(CreateFileA),
             hle_export!(CreateFile2),

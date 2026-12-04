@@ -190,6 +190,7 @@ impl Lazy {
     }
 
     /// The writers, in the order of the queue.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn writers(&self) -> &[Writer] {
         &self.writers
     }
@@ -278,6 +279,30 @@ impl Lazy {
             eager,
             snapshot: Some(head),
         }
+    }
+
+    /// Submission `flight` writes the copy where the region could not grow
+    /// (its new pages could not be protected): it joins the region as it is,
+    /// as a writer, with a snapshot if it is a new one. `None` if the copy is
+    /// not lazy.
+    pub(crate) fn join_writer(&mut self, flight: u64, head_number: impl FnOnce() -> u64) -> Option<Option<Head>> {
+        if !self.lazy() {
+            return None;
+        }
+        if self.writers.last().is_some_and(|w| w.flight == flight) {
+            return Some(None);
+        }
+        let slot = self.next_slot;
+        self.next_slot = (self.next_slot + 1) % SLOTS;
+        self.gens[slot as usize] += 1;
+        let head = Head { slot, generation: self.gens[slot as usize], number: head_number(), region: self.region.clone() };
+        self.writers.push(Writer { flight, head: Some(head.clone()) });
+        Some(Some(head))
+    }
+
+    /// The parts of `[from, to)` outside the region.
+    pub(crate) fn outside_region(&self, from: usize, to: usize) -> Runs {
+        outside(&self.region, from, to)
     }
 
     /// The card has run every submission up to `completed`: writers before
@@ -577,6 +602,20 @@ mod tests {
         assert!(lazy(l.declare(BASE, 0, 0x2000, 2, 20, &mut n)).2.is_some());
         l.returned(21, false);
         assert_eq!(l.declare(BASE, 0, 0x2000, 3, 22, &mut n), Declared::Eager);
+    }
+
+    #[test]
+    fn join_writer_keeps_the_region_and_takes_a_snapshot_once() {
+        let mut l = Lazy::default();
+        let mut n = numbers();
+        assert_eq!(l.join_writer(1, &mut n), None);
+        lazy(l.declare(BASE, 0x1000, 0x3000, 1, 0, &mut n));
+        assert_eq!(l.join_writer(1, &mut n), Some(None));
+        let h = l.join_writer(2, &mut n).unwrap().unwrap();
+        assert_eq!(h.region, vec![(0x1000, 0x3000)]);
+        assert_eq!(l.join_writer(2, &mut n), Some(None));
+        assert_eq!(l.region(), &[(0x1000, 0x3000)]);
+        assert_eq!(l.outside_region(0, 0x4000), vec![(0, 0x1000), (0x3000, 0x4000)]);
     }
 
     #[test]

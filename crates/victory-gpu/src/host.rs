@@ -3326,6 +3326,16 @@ static LINE_LANDED: std::sync::Condvar = std::sync::Condvar::new();
 /// later one.
 static QUEUE_ORDER: Mutex<u64> = Mutex::new(0);
 
+/// The last number [`QUEUE_ORDER`] gave a send, read without its lock (the
+/// lazy copy-back's writers note it: `crate::lazyback::split`).
+static ORDER_TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The last submission whose flight was landed and told (the title may have
+/// been told of what it wrote).
+pub(crate) fn finished() -> u64 {
+    FINISHED.load(Ordering::Acquire)
+}
+
 /// Since the last frame-rate line, of the thread that lands flights
 /// ([`relay`]): landings, flights landed, microseconds it waited for the
 /// card with nothing to land, microseconds it waited for fetches of card
@@ -3565,6 +3575,8 @@ fn split_send() -> bool {
 /// What [`Host::submit`] took for copies in the card's memory, for
 /// [`Host::card_record`].
 struct CardTake {
+    /// The lazy copy-back's snapshots, taken ahead of everything else.
+    heads: Vec<crate::lazyback::HeadCopy>,
     declared: Vec<Declared>,
     looked: Vec<crate::picked::Range>,
     sent_as: u64,
@@ -5414,11 +5426,17 @@ impl Host {
     /// `relay`).
     /// `picked`: ranges that may be written too, and ranges to look at
     /// (`crate::picked`).
-    fn card_before(&self, declared: &[Declared], picked: &crate::picked::Ranges, flown: bool) -> Option<CardPlan> {
+    fn card_before(
+        &self,
+        declared: &[Declared],
+        picked: &crate::picked::Ranges,
+        flown: bool,
+        heads: Vec<crate::lazyback::HeadCopy>,
+    ) -> Option<CardPlan> {
         // With the relay: the order of the queue is held from here until
         // what is taken is on the queue, and the taking is numbered.
         let mut order = relay().then(|| QUEUE_ORDER.lock().unwrap_or_else(|e| e.into_inner()));
-        let take = self.card_take(declared, picked, order.as_deref_mut())?;
+        let take = self.card_take(declared, picked, order.as_deref_mut(), heads)?;
         self.card_record(take, order, flown)
     }
 
@@ -5426,7 +5444,13 @@ impl Host {
     /// sides is taken, numbered with `order` (the order of the queue, which
     /// the caller holds), with its bytes as they are now ([`send`]); copies
     /// declared for the first time get the buffers of their hashes.
-    fn card_take(&self, declared: &[Declared], picked: &crate::picked::Ranges, order: Option<&mut u64>) -> Option<CardTake> {
+    fn card_take(
+        &self,
+        declared: &[Declared],
+        picked: &crate::picked::Ranges,
+        order: Option<&mut u64>,
+        heads: Vec<crate::lazyback::HeadCopy>,
+    ) -> Option<CardTake> {
         use std::sync::Arc;
         if !crate::shadow::cards() {
             return None;
@@ -5440,6 +5464,7 @@ impl Host {
         let sent_as = match order {
             Some(order) => {
                 *order += 1;
+                ORDER_TAKEN.store(*order, Ordering::Release);
                 *order
             }
             None => 0,
@@ -5447,7 +5472,7 @@ impl Host {
         let gathering = crate::timeline::span("copies in the card's memory: what changed");
         let mut dirty = crate::shadow::card_dirty(sent_as);
         gathering.end();
-        if declared.is_empty() && dirty.is_empty() && looked.is_empty() {
+        if declared.is_empty() && dirty.is_empty() && looked.is_empty() && heads.is_empty() {
             return None;
         }
         // (Not under CARD_WORK's lock, which the thread that sends holds while
@@ -5475,6 +5500,7 @@ impl Host {
         let own = if send::own() { send::take(self, &dirty) } else { None };
         taking.end();
         Some(CardTake {
+            heads,
             declared,
             looked,
             sent_as,
@@ -5490,6 +5516,7 @@ impl Host {
     fn card_record(&self, take: CardTake, order: Option<std::sync::MutexGuard<'_, u64>>, flown: bool) -> Option<CardPlan> {
         use std::sync::Arc;
         let CardTake {
+            heads,
             declared,
             looked,
             sent_as,
@@ -5500,6 +5527,39 @@ impl Host {
         let mut work = CARD_WORK.lock().unwrap_or_else(|e| e.into_inner());
         let work = work.as_mut()?;
         let mut used: Vec<(bool, Prelude)> = Vec::new();
+        // The lazy copy-back's snapshots first, in a list of their own: behind
+        // what the writers before ran, ahead of this submission's sends and
+        // lists (`crate::lazyback`), with the heads' fence behind them.
+        if !heads.is_empty() {
+            let Some(prelude) = work.sync.pop().or_else(|| self.make_prelude()) else {
+                fail(format_args!("no host list for the lazy copy-back's snapshots"));
+            };
+            let (allocator, list) = &prelude;
+            // SAFETY: the list's last run finished (as below); the copies and
+            // their slots live (the slots for as long as the lazy copy-back
+            // runs, the copies held by it while lazy), and the runs lie in both.
+            let recorded = unsafe {
+                (|| -> windows::core::Result<()> {
+                    allocator.Reset()?;
+                    list.Reset(allocator, None)?;
+                    for head in &heads {
+                        for &(a, b) in &head.runs {
+                            list.CopyBufferRegion(&head.slot, a as u64, &head.card, a as u64, (b - a) as u64);
+                        }
+                    }
+                    list.Close()?;
+                    self.queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                    if let Some(fence) = crate::lazyback::heads_fence() {
+                        self.queue.Signal(fence, heads.iter().map(|h| h.number).max().unwrap_or(0))?;
+                    }
+                    Ok(())
+                })()
+            };
+            if let Err(e) = recorded {
+                fail(format_args!("the lazy copy-back's snapshots could not be taken ({e})"));
+            }
+            used.push((false, prelude));
+        }
         let mut looks = None;
         if !dirty.is_empty() {
             let Some(sync) = work.sync.pop().or_else(|| self.make_prelude()) else {
@@ -6624,6 +6684,7 @@ impl Host {
             );
             *flying += order.len();
             *target = *submitted;
+            crate::lazyback::flight_fence(sent.number, *target);
             items.push(Late::Run(Flight {
                 number: sent.number,
                 fence: *target,
@@ -6688,6 +6749,7 @@ impl Host {
             );
             *flying += 1;
             *target = *submitted;
+            crate::lazyback::flight_fence(number, *target);
             items.push(Late::Run(Flight {
                 number,
                 fence: *target,
@@ -7278,13 +7340,24 @@ impl Host {
             shadow.writing(*at, *len);
         }
         let declared = declared_writes(runs);
+        // The lazy copy-back takes what it leaves on the card out of the
+        // copy-back (`crate::lazyback`).
+        let (declared, heads) = crate::lazyback::split(
+            declared,
+            this_submission,
+            crate::frame::current(),
+            ORDER_TAKEN.load(Ordering::Acquire),
+        );
         // Published: what goes up is taken here, before the next
         // submission's steps and refreshes write the CPU sides ([`send`]);
         // the list that sends it is recorded by the thread that sends.
         let (card, take) = if publish {
-            (None, self.card_take(&declared, &picked, Some(&mut *QUEUE_ORDER.lock().unwrap_or_else(|e| e.into_inner()))))
+            (
+                None,
+                self.card_take(&declared, &picked, Some(&mut *QUEUE_ORDER.lock().unwrap_or_else(|e| e.into_inner())), heads),
+            )
         } else {
-            (self.card_before(&declared, &picked, flown), None)
+            (self.card_before(&declared, &picked, flown, heads), None)
         };
         if let Some(probe) = probe {
             let finished = FINISHED.load(Ordering::Acquire);
@@ -9288,6 +9361,8 @@ impl HostList {
             }
             let (started, copied) = match step {
                 &Step::Copy(dst, src, len) => {
+                    crate::lazyback::need(src, len, crate::lazyback::Who::Ours);
+                    crate::lazyback::need(dst, len, crate::lazyback::Who::Ours);
                     let started = std::time::Instant::now();
                     #[cfg(feature = "diagnostics")]
                     {
@@ -9312,6 +9387,8 @@ impl HostList {
                     (started, len)
                 }
                 &Step::Fill(dst, src, len, _) => {
+                    crate::lazyback::need(src, len, crate::lazyback::Who::Ours);
+                    crate::lazyback::need(dst, len, crate::lazyback::Who::Ours);
                     #[cfg(feature = "diagnostics")]
                     {
                         copies += 1;
@@ -9327,6 +9404,8 @@ impl HostList {
                     (started, len)
                 }
                 Step::Placed(p) => {
+                    crate::lazyback::need(p.src, p.len, crate::lazyback::Who::Ours);
+                    crate::lazyback::need(p.dst, p.len, crate::lazyback::Who::Ours);
                     let started = std::time::Instant::now();
                     if crate::heap_marks::on() && crate::descriptor::in_shader_heap(p.dst, p.len) {
                         crate::heap_marks::prep_wrote();
@@ -10843,6 +10922,33 @@ impl Host {
         &self.queue
     }
 
+    /// Waits, on an event of its own, until the card has run what the host's
+    /// fence is signalled with `value` behind, `ms` milliseconds at most
+    /// (`crate::lazyback`). Whether it has.
+    pub(crate) fn wait_for_fence(&self, value: u64, ms: u32) -> bool {
+        // SAFETY: a fence's completed value, and an event of our own for it.
+        unsafe {
+            if self.fence.GetCompletedValue() >= value {
+                return true;
+            }
+            let began = std::time::Instant::now();
+            match CreateEventW(None, false, false, None) {
+                Ok(event) => {
+                    if self.fence.SetEventOnCompletion(value, event).is_ok() {
+                        WaitForSingleObject(event, ms);
+                    }
+                    let _ = windows::Win32::Foundation::CloseHandle(event);
+                }
+                Err(_) => {
+                    while self.fence.GetCompletedValue() < value && began.elapsed().as_millis() < u128::from(ms) {
+                        std::thread::sleep(std::time::Duration::from_micros(200));
+                    }
+                }
+            }
+            self.fence.GetCompletedValue() >= value
+        }
+    }
+
     /// A buffer in the upload heap, mapped for writing.
     /// A buffer of `size` bytes the card writes and we read (a read back),
     /// in the state copies into it need.
@@ -11223,6 +11329,7 @@ impl Meter {
         spans::line(frames);
         crate::shadow::back_line(frames);
         crate::cache2::line(frames);
+        crate::lazyback::line(frames);
         crate::watch::guard_frames_line(frames);
         submit_split_line(frames);
         fresh_open_line(frames);

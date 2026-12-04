@@ -1202,7 +1202,7 @@ pub(crate) fn light() -> bool {
 
 /// A bit per block of the address space, in pieces made when first needed
 /// and never let go.
-struct Bits([std::sync::atomic::AtomicPtr<BitsPiece>; Bits::PIECES]);
+pub(crate) struct Bits([std::sync::atomic::AtomicPtr<BitsPiece>; Bits::PIECES]);
 
 /// The bits of 4 GiB.
 type BitsPiece = [std::sync::atomic::AtomicU64; Bits::WORDS];
@@ -1212,7 +1212,7 @@ impl Bits {
     /// 128 TiB, what a process has.
     const PIECES: usize = 1 << 15;
 
-    const fn new() -> Bits {
+    pub(crate) const fn new() -> Bits {
         Bits([const { std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()) }; Bits::PIECES])
     }
 
@@ -1222,7 +1222,7 @@ impl Bits {
         unsafe { piece.as_ref() }
     }
 
-    fn set(&self, block: usize) {
+    pub(crate) fn set(&self, block: usize) {
         self.swap_on(block);
     }
 
@@ -1260,7 +1260,7 @@ impl Bits {
         }
     }
 
-    fn clear(&self, block: usize) {
+    pub(crate) fn clear(&self, block: usize) {
         let word = block / 64;
         if let Some(piece) = self.piece(word) {
             // Ahead of the protection's change, and seen by whoever the
@@ -1270,7 +1270,7 @@ impl Bits {
     }
 
     /// Clears those of `[first, last)`.
-    fn clear_all(&self, first: usize, last: usize) {
+    pub(crate) fn clear_all(&self, first: usize, last: usize) {
         // (No bit past the address space's end.)
         let last = last.min(Bits::PIECES * Bits::WORDS * 64);
         let mut block = first;
@@ -1290,7 +1290,7 @@ impl Bits {
     }
 
     /// Whether a bit of `[first, last)` is set.
-    fn any(&self, first: usize, last: usize) -> bool {
+    pub(crate) fn any(&self, first: usize, last: usize) -> bool {
         let mut block = first;
         while block < last {
             let word = block / 64;
@@ -3053,6 +3053,7 @@ pub fn writing(at: usize, len: usize) {
 /// kernel or DirectStorage writes title memory `[at, at + len)` for the
 /// title (counted as streamed in by the new copy cache's census).
 pub fn kernel_will_write(at: usize, len: usize) {
+    crate::lazyback::need(at, len, crate::lazyback::Who::Kernel);
     crate::cache2::streamed(at, len);
     writing(at, len);
 }
@@ -3068,6 +3069,7 @@ pub struct KernelWrite(usize, usize);
 /// write fail (the kernel does not fault into our handler): a read cut
 /// short, which the title takes for what the file holds.
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
+    crate::lazyback::need(at, len, crate::lazyback::Who::Kernel);
     crate::cache2::streamed(at, len);
     give_back_range(at, len);
     // The kernel's write does not fault into the handler.
@@ -3482,6 +3484,7 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 /// was noted of its blocks (guarded, clean, absent) would be taken for true
 /// of the next memory at the address.
 pub fn title_memory_freed(at: usize, len: usize) {
+    crate::lazyback::freed(at, len);
     crate::shadow::write_combined_freed(at, len);
     crate::cache2::title_freed(at, len);
     forget_unreadable(at, len);
@@ -3962,6 +3965,7 @@ fn forget_unreadable(at: usize, len: usize) {
 /// `[at, at + len)` for the title (a save written from it): what the census
 /// of reads made unreadable there is given back first.
 pub fn kernel_will_read(at: usize, len: usize) {
+    crate::lazyback::need(at, len, crate::lazyback::Who::Kernel);
     give_back_range(at, len);
 }
 
@@ -4078,6 +4082,24 @@ pub(crate) fn install() {
             }
         {
             return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        // A page the lazy copy-back left without access (`VICTORY_LAZY_BACK`):
+        // what shaders wrote there comes back, and the access is made again.
+        // Our fault-taking copies go to their failing exit instead (the page
+        // comes back on the lazy copy-back's own thread): they may hold locks
+        // the bringing back takes.
+        if r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+            && r.NumberParameters >= 2
+            && r.ExceptionInformation[0] != 8
+            && crate::lazyback::page_lazy(r.ExceptionInformation[1])
+        {
+            let title = ours.is_none() && !in_layer(r.ExceptionAddress as usize);
+            if crate::lazyback::fault(r.ExceptionInformation[1], title, ours.is_some(), r.ExceptionAddress as usize) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            if let Some(exit) = ours {
+                return fail(exit);
+            }
         }
         // A block the census of reads made unreadable: given back, whoever
         // touched it (`VICTORY_CACHE2_READS`).

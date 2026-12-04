@@ -433,6 +433,45 @@ pub extern "system" fn WSAIoctl(
     result
 }
 
+// Sends. The kernel reads what is sent from the title's buffers without
+// faulting into our handler: what the lazy copy-back left on the card there
+// comes back first (`victory_gpu::kernel_will_read`).
+
+/// Each `WSABUF` of `buffers` (`count` of them: a length, then a pointer).
+fn will_send(buffers: *const c_void, count: u32) {
+    if buffers.is_null() {
+        return;
+    }
+    for i in 0..count as usize {
+        // SAFETY: the title passes `count` `WSABUF`s of 16 bytes.
+        let (len, buf) = unsafe {
+            let at = buffers.cast::<u8>().add(i * 16);
+            (at.cast::<u32>().read_unaligned(), at.add(8).cast::<usize>().read_unaligned())
+        };
+        victory_gpu::kernel_will_read(buf, len as usize);
+    }
+}
+
+pub extern "system" fn send(s: Socket, buf: *const u8, len: i32, flags: i32) -> i32 {
+    victory_gpu::kernel_will_read(buf as usize, len.max(0) as usize);
+    host!("ws2_32.dll", "send": extern "system" fn(Socket, *const u8, i32, i32) -> i32)(s, buf, len, flags)
+}
+
+pub extern "system" fn WSASend(
+    s: Socket,
+    buffers: *const c_void,
+    count: u32,
+    sent: *mut u32,
+    flags: u32,
+    overlapped: *mut c_void,
+    completion: *const c_void,
+) -> i32 {
+    will_send(buffers, count);
+    host!("ws2_32.dll", "WSASend": extern "system" fn(Socket, *const c_void, u32, *mut u32, u32, *mut c_void, *const c_void) -> i32)(
+        s, buffers, count, sent, flags, overlapped, completion,
+    )
+}
+
 // Datagram sends.
 
 /// Without an address it sends to the connected peer, which `connect` vetted;
@@ -448,6 +487,7 @@ pub extern "system" fn sendto(
     if !to.is_null() && !stream(s) && !reachable("network datagram blocked", to, to_len) {
         return SOCKET_ERROR;
     }
+    victory_gpu::kernel_will_read(buf as usize, len.max(0) as usize);
     host!("ws2_32.dll", "sendto": extern "system" fn(Socket, *const u8, i32, i32, *const u8, i32) -> i32)(
         s, buf, len, flags, to, to_len,
     )
@@ -467,6 +507,7 @@ pub extern "system" fn WSASendTo(
     if !to.is_null() && !stream(s) && !reachable("network datagram blocked", to, to_len) {
         return SOCKET_ERROR;
     }
+    will_send(buffers, count);
     host!("ws2_32.dll", "WSASendTo": extern "system" fn(Socket, *const c_void, u32, *mut u32, u32, *const u8, i32, *mut c_void, *const c_void) -> i32)(
         s, buffers, count, sent, flags, to, to_len, overlapped, completion,
     )
@@ -503,6 +544,14 @@ pub extern "system" fn WSASendMsg(
         && !reachable("network datagram blocked", m.name, m.len)
     {
         return SOCKET_ERROR;
+    }
+    if !message.is_null() {
+        // SAFETY: a `WSAMSG`: its buffers at 16 and their count at 24.
+        let (buffers, count) = unsafe {
+            let at = message.cast::<u8>();
+            (at.add(16).cast::<*const c_void>().read_unaligned(), at.add(24).cast::<u32>().read_unaligned())
+        };
+        will_send(buffers, count);
     }
     host!("ws2_32.dll", "WSASendMsg": extern "system" fn(Socket, *const c_void, u32, *mut u32, *mut c_void, *const c_void) -> i32)(
         s, message, flags, sent, overlapped, completion,
@@ -851,6 +900,8 @@ pub(crate) fn module() -> HleModule {
             hle_export!(WSAConnectByList),
             hle_export!(WSAJoinLeaf),
             hle_export!(WSAIoctl),
+            hle_export!(send),
+            hle_export!(WSASend),
             hle_export!(sendto),
             hle_export!(WSASendTo),
             hle_export!(WSASendMsg),

@@ -60,6 +60,8 @@ mod nvapi;
 mod port;
 #[cfg(windows)]
 mod land;
+#[cfg(windows)]
+mod lazyback;
 pub mod list;
 pub mod object;
 pub mod pipeline;
