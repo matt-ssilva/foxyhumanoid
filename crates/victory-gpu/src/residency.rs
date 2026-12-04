@@ -151,7 +151,16 @@ pub(crate) fn headroom() -> Option<u64> {
 }
 
 pub(crate) fn pressured() -> bool {
-    PRESSURED.load(Ordering::Relaxed)
+    PRESSURED.load(Ordering::Relaxed) || forced_pressure()
+}
+
+/// `VICTORY_PRESSURE=1`: behave as under host memory pressure all the time
+/// (texture prefetch held to 64 MB a frame, smaller idle pools). Runs C2, C3
+/// and C5 of 2026-12-03, where pressure came on as the world began, were the
+/// fastest of their builds (lesson 41): a test of that, not a memory fix.
+pub(crate) fn forced_pressure() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRESSURE").is_some_and(|v| v == "1"))
 }
 
 /// True when OS commit headroom is critically low (< 1.5 GiB) or an allocation

@@ -916,10 +916,16 @@ fn card_clock_line(frames: f64, ms: f64) {
         "the card's clock per frame: nothing of ours queued {idle:.1} ms (the card about {:.0}% busy by this count), \
          {behind:.1} ms of that while the submitting thread was working (the card idle behind us), the rest while the title \
          had not submitted; the submitting thread stood waiting for the card {stood:.1} ms; \
-         told before the copy back (VICTORY_TELL_EARLY={}): {:.1}",
+         told before the copy back (VICTORY_TELL_EARLY={}): {:.1}; read-back buffers kept/made (VICTORY_READBACK_POOL={}): {:.1}/{:.1}; \
+         host memory pressure {} (VICTORY_PRESSURE={})",
         if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 },
         tell_early_mode(),
-        TOLD_EARLY.swap(0, Ordering::Relaxed) as f64 / frames
+        TOLD_EARLY.swap(0, Ordering::Relaxed) as f64 / frames,
+        u8::from(readback_pool()),
+        READBACK_COUNTS[0].swap(0, Ordering::Relaxed) as f64 / frames,
+        READBACK_COUNTS[1].swap(0, Ordering::Relaxed) as f64 / frames,
+        if crate::residency::pressured() { "on" } else { "off" },
+        u8::from(crate::residency::forced_pressure()),
     );
 }
 
@@ -2404,6 +2410,38 @@ impl<T> Spare<T> {
         self.bytes += size;
         self.kept.push((thing, size));
         None
+    }
+}
+
+/// `VICTORY_READBACK_POOL=1`: read-back buffers of texture read-backs are
+/// kept by size when their list is done and given to the next of that size.
+/// Without it each is made and freed (in run C4 of 2026-12-03, 19% of the
+/// translating threads' time in the kernel went into making them, at the
+/// close of lists).
+pub(crate) fn readback_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_READBACK_POOL").is_some_and(|v| v == "1"))
+}
+
+/// The kept read-back buffers by width ([`readback_pool`]).
+static READBACK_POOL: Mutex<std::collections::BTreeMap<u64, Vec<ID3D12Resource>>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// Read-back buffers taken from the pool, made.
+pub(crate) static READBACK_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// A texture read-back's buffer, its list done: kept for the next of its
+/// width (at most 16 of a width, 256 MB in all).
+pub(crate) fn give_read_back_buffer(buffer: ID3D12Resource) {
+    if !readback_pool() {
+        return;
+    }
+    // SAFETY: a live buffer.
+    let width = unsafe { buffer.GetDesc() }.Width;
+    let mut pool = READBACK_POOL.lock().unwrap_or_else(|e| e.into_inner());
+    let total: u64 = pool.iter().map(|(w, v)| w * v.len() as u64).sum();
+    let kept = pool.entry(width).or_default();
+    if kept.len() < 16 && total + width <= 256 << 20 {
+        kept.push(buffer);
     }
 }
 
@@ -10809,6 +10847,13 @@ impl Host {
     /// A buffer of `size` bytes the card writes and we read (a read back),
     /// in the state copies into it need.
     pub(crate) fn read_back_buffer(&self, size: u64) -> Option<ID3D12Resource> {
+        if readback_pool()
+            && let Some(buffer) = READBACK_POOL.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&size.max(1)).and_then(Vec::pop)
+        {
+            READBACK_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+            return Some(buffer);
+        }
+        READBACK_COUNTS[1].fetch_add(1, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_READBACK,
             ..Default::default()

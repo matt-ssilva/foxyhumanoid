@@ -134,6 +134,12 @@ pub(crate) struct Back {
     ticket: Arc<Ticket>,
 }
 
+impl Drop for Back {
+    fn drop(&mut self) {
+        crate::host::give_read_back_buffer(self.buffer.clone());
+    }
+}
+
 impl Back {
     pub(crate) fn range(&self) -> (usize, usize) {
         (self.ticket.at, self.ticket.end)
