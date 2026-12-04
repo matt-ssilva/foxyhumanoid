@@ -24,17 +24,18 @@ lugar e o dado, na build de diagnóstico (h17d).
 
 | # | Peça (analogia) | Interruptor | O que muda | Onde | Falha alto quando |
 |---|---|---|---|---|---|
-| 0 | Censo das gavetas | `VICTORY_MEM_CENSUS=1` (h17d) | por cópia de memória do jogo e por alocação (ponto do exe que alocou, tamanho, atributos): MB por frame que a CPU escreve, que a GPU escreve, que a CPU lê depois da GPU; classifica em só-GPU, upload, estático, CPU-lê. Também mede o laço de espera do jogo (thread, endereço, tempo) | `watch.rs`, `shadow.rs`, `host.rs` (refresh e devolução), `texback.rs` | — (só conta) |
-| 1 | Armários fixos | `VICTORY_SCRATCH_FIXED=<MB>` | os blocos de scratch são criados na abertura e nunca devolvidos nem criados no meio do jogo; acabou, cai no caminho antigo e registra | `take_chunk`, `residency.rs` | um bloco criado depois do mundo carregar |
-| 2 | Mensageiro, volta (B1) | `VICTORY_LAZY_BACK=1` | o que a GPU escreve fica anotado por intervalo com o número da cerca, e não volta no pouso; a página do jogo fica sem acesso. Na primeira leitura ou escrita da CPU: espera a cerca, devolve só aquele trecho alinhado à página, devolve a proteção normal. Intervalo que falha todo frame vira "CPU-lê" e passa a ser devolvido no lote, como hoje | `relay_land`, `read_backs`, `defer_copy`, `watch.rs` (guarda sem acesso) | na h17d, os bytes devolvidos sob demanda não batem com os da GPU; falhas por frame acima do limite |
-| 3 | Mensageiro, inventário (E1) | `VICTORY_WATCH_CLASS=1` | cópia sem escrita da CPU por N submissões vira "estática": sai da pergunta ao write watch e da conferência do diário, e a página fica somente leitura (a primeira escrita gera falha de página e a cópia volta a "upload"). A pergunta frame a frame fica só para o que muda todo frame | `watch.rs` (`ask_ahead`, diário), `host.rs` (`flush_all`) | na h17d, hash de uma cópia estática mudou sem a falha ter disparado |
-| 4 | Mensageiro, rota | `VICTORY_PLAN_REUSE=1` | o plano da submissão (passos na placa, cópias, voos) é guardado pela forma da submissão e reaproveitado quando ela se repete; conferência barata antes de usar | `host.rs` (preparação da submissão) | plano reaproveitado diferente do recalculado (h17d calcula os dois em 1 de cada 64) |
-| 5 | Tradutores, estados | `VICTORY_READY_BARRIERS=1` (F3) | o `readable` por desenho (18% das tabelas) passa a seguir as barreiras do próprio jogo em vez de conferir cada recurso | `draw.rs` (`readable`) | recurso usado num estado que a barreira do jogo não deu (conferido na h17d) |
-| 6 | Tradutores, formulário pronto | `VICTORY_TVT=1` (F1c) | (a) tradutor: SRV cru, estruturado e UAV de buffer ganham o caminho pela `SLOT_BVT`, como o CBV da d1; o shader carrega os dois caminhos e a camada escolhe por slot. (b) buffers placed: entrada na BVT (view crua da cópia, deslocamento, tamanho) em vez de `make_twinned`/`buffer_srv`. (c) CBV de tabela fresca: entrada de snapshot na BVT (o caminho das MS3–MS6) sem `CreateConstantBufferView`. (d) views de recurso: cache persistente (~2 mil distintas) e a TVT por slot do jogo; as tabelas deixam de ser frescas | `victory-shader` `lower.rs` (`bvt_entry`), `descriptor/host.rs` (`make_listed_into`, `constant_at*`), `draw.rs` (`tables`) | TVT apontando para view liberada (na escrita); entrada da BVT fora da cópia |
-| 7 | Funcionário na porta | depois do censo | decide pelo que o censo mostrar: quanto tempo o laço gasta e o que ele espera. Possíveis: avisar antes o valor que ele espera; laço com `pause` no lugar do laço seco (patch local, nunca no repositório público) | — | — |
-| — | Corredor | (2) + (3) | sai junto com a volta e o inventário; o censo mede MB por frame antes e depois | — | — |
+| **1** | **Cache novo** (censo, inventário, volta, corredor) | `VICTORY_CACHE2=1..4` | uma tabela de estado por página (64 KiB, com as partes de 4 KiB) para toda a memória do jogo: CPU sujou, GPU sujou (com a cerca), categoria (só-GPU, upload, estático, CPU-lê), a alocação dona (ponto do exe, tamanho, atributos). Níveis: **=1 só conta** (o censo; não muda nada, mede inclusive quanto a CPU lê do que a GPU escreveu, por amostragem); **=2 inventário** (sobe só as páginas que a CPU sujou; o que parou fica somente leitura e a primeira escrita gera uma falha de página); **=3 volta** (o que a GPU escreve só volta quando a CPU toca: página sem acesso, a falha espera a cerca e devolve aquele trecho; intervalo que falha todo frame vira CPU-lê e volta no lote); **=4 completo** (as cópias passam a ser servidas pelo cache novo; o antigo fica de reserva para o A/B) | módulo novo `cache2/`; ganchos em `watch.rs`, `shadow.rs`, `host.rs` (refresh, pouso, devolução), `texback.rs`, `victory-hle` xmem (alocações) | na h17d, uma cópia diverge da memória do jogo (verificação por amostragem: diz o intervalo, a página e quem escreveu por último); bytes devolvidos sob demanda diferentes dos da GPU; falhas de página por frame acima do limite |
+| 2 | Armários fixos | `VICTORY_SCRATCH_FIXED=<MB>` | os blocos de scratch são criados na abertura e nunca devolvidos nem criados no meio do jogo; acabou, cai no caminho antigo e registra | `take_chunk`, `residency.rs` | um bloco criado depois do mundo carregar |
+| 3 | Mensageiro, rota | `VICTORY_PLAN_REUSE=1` | o plano da submissão (passos na placa, cópias, voos) é guardado pela forma da submissão e reaproveitado quando ela se repete; conferência barata antes de usar | `host.rs` (preparação da submissão) | plano reaproveitado diferente do recalculado (a h17d calcula os dois em 1 de cada 64) |
+| 4 | Tradutores, estados | `VICTORY_READY_BARRIERS=1` (F3) | o `readable` por desenho (18% das tabelas) passa a seguir as barreiras do próprio jogo em vez de conferir cada recurso | `draw.rs` (`readable`) | recurso usado num estado que a barreira do jogo não deu (conferido na h17d) |
+| 5 | Tradutores, formulário pronto | `VICTORY_TVT=1` (F1c) | (a) tradutor: SRV cru, estruturado e UAV de buffer ganham o caminho pela `SLOT_BVT`, como o CBV da d1; o shader carrega os dois caminhos e a camada escolhe por slot. (b) buffers placed: entrada na BVT (view crua da cópia, deslocamento, tamanho) em vez de `make_twinned`/`buffer_srv`. (c) CBV de tabela fresca: entrada de snapshot na BVT (o caminho das MS3–MS6) sem `CreateConstantBufferView`. (d) views de recurso: cache persistente (~2 mil distintas) e a TVT por slot do jogo; as tabelas deixam de ser frescas | `victory-shader` `lower.rs` (`bvt_entry`), `descriptor/host.rs` (`make_listed_into`, `constant_at*`), `draw.rs` (`tables`) | TVT apontando para view liberada (na escrita); entrada da BVT fora da cópia |
+| 6 | Funcionário na porta | depois dos números do nível 1 | decide pelo que o nível 1 mostrar: quanto tempo o laço gasta e o que ele espera. Possíveis: avisar antes o valor que ele espera; laço com `pause` no lugar do laço seco (patch local, nunca no repositório público) | — | — |
 
-Só a peça 6(a) muda o tradutor, então a h17 pede uma preparação de ~1 h, uma vez. Ligar e desligar
+O nível 1 do cache é o censo: não é uma peça separada porque usa a mesma tabela que os níveis 2–4.
+Ele não muda o comportamento (a amostragem de leitura só abre a página na falha; os dados já voltaram
+pelo caminho antigo) e pode ir antes numa build de diagnóstico, sem preparação.
+
+Só a peça 5(a) muda o tradutor, então a h17 pede uma preparação de ~1 h, uma vez. Ligar e desligar
 `VICTORY_TVT` depois não pede outra, porque o shader sempre carrega os dois caminhos.
 
 Fora da h17: F2 (amostradores por índice, muda o tradutor, ganho −5 a −10% [I]) espera o censo dos
@@ -68,8 +69,9 @@ inteiro (até 84% na RTX 3070 em OpenGL, no texto do lançamento), e não de aju
 | Peça | Critério |
 |---|---|
 | Armários | nenhum bloco criado depois do mundo carregar; kernel das threads de tradução ≤ 2% |
-| Volta (B1) | devolução por frame **−50%**; falhas de página por frame ≤ 200 |
-| Inventário (E1) | write watch + conferência por frame **−50%** |
+| Cache novo =2 (inventário) | write watch + conferência por frame **−50%** |
+| Cache novo =3 (volta) | devolução por frame **−50%**; falhas de página por frame ≤ 200 |
+| Cache novo =4 | não pior que =3 em fps; preparo da thread de envio menor |
 | Rota | preparo do plano por frame **−50%** |
 | Estados (F3) | `readable` por chamada **−50%** |
 | Formulário pronto (F1c) | tradução por chamada **−30%**; GPU ≤ +5% |
@@ -78,15 +80,15 @@ Peça que não bater o seu critério e não pesar no pacote é desligada e vai p
 
 ## 4. Ordem do código
 
-1. Censo (dá os números de 2, 3 e 7).
-2. Armários.
-3. Volta (B1).
-4. Inventário (E1).
+1. Cache novo, nível 1 (o censo). Pode ir ao PC antes, numa h17d só com ele (sem preparação).
+2. Cache novo, níveis 2 e 3 (inventário e volta): o primeiro ganho de fps para testar.
+3. Cache novo, nível 4.
+4. Armários.
 5. Rota.
 6. Estados (F3).
 7. Formulário pronto (F1c): o tradutor primeiro, testado aqui (testes e validação dos shaders), antes de ir
    ao PC.
-8. Porta, pelo que o censo mostrar.
+8. Porta, pelo que o nível 1 mostrar.
 9. h17 e h17d, SHA-256 conferido, preparação de ~1 h, A/B.
 
 ## Fontes
