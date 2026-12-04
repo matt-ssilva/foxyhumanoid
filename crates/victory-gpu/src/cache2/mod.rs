@@ -16,6 +16,9 @@
 //! `title_memory_written`, `kernel_writing`), refreshes (`crate::shadow`),
 //! and the title's allocations (`victory-hle`'s `XMemVirtualAlloc`).
 
+// The lazy copy-back's state (`VICTORY_LAZY_BACK`, §1g); wired in by the next step.
+#[allow(dead_code)]
+pub(crate) mod lazy;
 mod table;
 
 use std::sync::RwLock;

@@ -14,5 +14,5 @@ edition = "2024"
 [lib]
 path = "src/lib.rs"
 TOML
-printf '#[path = "%s"]\n#[allow(dead_code)]\nmod table;\n' "$here/crates/victory-gpu/src/cache2/table.rs" > "$work/src/lib.rs"
+printf '#[path = "%s"]\n#[allow(dead_code)]\nmod table;\n#[path = "%s"]\n#[allow(dead_code)]\nmod lazy;\n' "$here/crates/victory-gpu/src/cache2/table.rs" "$here/crates/victory-gpu/src/cache2/lazy.rs" > "$work/src/lib.rs"
 cd "$work" && cargo test --quiet -- --test-threads=4 "$@"
