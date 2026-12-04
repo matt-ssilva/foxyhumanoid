@@ -183,13 +183,34 @@ um par em diagnóstico (h17gd): blocos protegidos de novo por frame e ms trocand
 queda, sem defeito visual novo. O risco conhecido: blocos descansando são copiados a cada refresh que os
 pega; se isso custar mais que a troca de proteções, o refresh sobe e o critério de fps decide.
 
-**Resultado (G2A/G2B, release):** reprovado com folga: 4,2 contra 13,2 fps. O bloco que descansa aberto é
-copiado a cada refresh que o pega, e um frame tem dezenas de submissões que perguntam pelos mesmos
-blocos (40–52 mil proteções poupadas por frame viraram cópias; refreshes de ~14,5 para 124–173 ms). Só
-13–26 dos 111–139 blocos abertos por frame eram reaberturas logo depois da guarda. Lição 46: a guarda
-por frame é o preço de saber se o jogo escreveu entre duas submissões. O caminho para o nível 2 passa a
-ser baratear cada troca de proteção (agrupar blocos vizinhos numa chamada, tirar as views apelidadas
-do caminho), não deixar de proteger.
+**Resultado (G2A/G2B, release, 3+3):** reprovado com folga: **4,19 contra 13,30 fps** a 6 mil desenhos
+(238,9 contra 75,2 ms; −68%). As seis runs terminaram pela reprodução, sem queda. O bloco que descansa
+aberto é copiado a cada refresh que o pega, e um frame tem ~65 flushes que perguntam pelos mesmos
+blocos: 36–39 mil proteções poupadas por frame viraram cópias, e o refresh da thread de envio foi de
+13,4–13,6 para 104–111 ms por frame (médias por run na fase de mundo). Só ~13 dos 80–93 blocos abertos
+por frame eram reaberturas logo depois da guarda.
+
+**O par em diagnóstico (G2DA/G2DB, h17gd, fase de mundo):**
+
+| Por frame | G2DA (`GUARD_FRAMES=32`) | G2DB (base) | Mudança |
+|---|---|---|---|
+| fps a 6 mil desenhos (diag) | 4,03 | 13,25 | −70% |
+| blocos protegidos de novo | 185 | 407 | **−55%** |
+| ms trocando proteções (todas as threads) | 6,6 | 37,6 | **−82%** |
+| ms esperando as guardas | 11,5 | 5,0 | +130% |
+| refreshes da thread de envio | 112,8 ms | 14,8 ms | **+98 ms** |
+| blocos descansando abertos | 514 | — | |
+
+A parte de proteção do critério passou (−55% e −82%), mas o líquido foi contra: o nível poupou ~31 ms
+espalhados pelas threads e pôs ~98 ms no caminho da thread de envio, que é o que segura o frame.
+Lição 46: a guarda por frame é o preço de saber se o jogo escreveu entre duas submissões.
+
+**O que fica para o nível 2:** na base, cada proteção custa **~92 µs** (37,6 ms em 407 blocos), caro
+demais para uma chamada que só muda a proteção de 64 KiB. O preço provável é a limpeza do TLB em todos os
+processadores que rodam threads do jogo, uma por chamada. Então o próximo desenho do nível 2 é baratear
+cada troca, não deixar de proteger: juntar os blocos vizinhos numa só chamada (uma limpeza para vários
+blocos) e tirar as views apelidadas do caminho. Isso tem de ser medido antes de ser codado: quantos dos
+407 blocos têm vizinho protegido na mesma pergunta.
 
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
