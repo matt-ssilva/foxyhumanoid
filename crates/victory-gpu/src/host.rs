@@ -734,9 +734,22 @@ pub(crate) fn trail(what: impl FnOnce() -> String) {
 /// bytes, not a fault. Whether the time the title waits on our landing is
 /// in the frame (the title spins ~1 core on something; the card stands
 /// ~15 ms a frame with the title not having submitted).
+///
+/// `VICTORY_TELL_EARLY=2`: the flights' read-backs (query results, copies
+/// the title reads back on purpose) go into title memory first, then the
+/// title is told, then the shaders' writes are copied back: only bytes
+/// shaders wrote to memory the title may read can be late.
 fn tell_early() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_TELL_EARLY").is_some_and(|v| v == "1"))
+    tell_early_mode() > 0
+}
+
+fn tell_early_mode() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VICTORY_TELL_EARLY").as_deref().map(str::trim) {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => 0,
+    })
 }
 
 /// Writes and signals told before the copy back ([`tell_early`]).
@@ -905,7 +918,7 @@ fn card_clock_line(frames: f64, ms: f64) {
          had not submitted; the submitting thread stood waiting for the card {stood:.1} ms; \
          told before the copy back (VICTORY_TELL_EARLY={}): {:.1}",
         if ms > 0.0 { (100.0 * (1.0 - idle / ms)).clamp(0.0, 100.0) } else { 0.0 },
-        u8::from(tell_early()),
+        tell_early_mode(),
         TOLD_EARLY.swap(0, Ordering::Relaxed) as f64 / frames
     );
 }
@@ -6183,6 +6196,15 @@ impl Host {
         // the title may read those ranges before they are back).
         let items = if tell_early() {
             let _part = crate::timeline::span("landing: the title told first (VICTORY_TELL_EARLY)");
+            if tell_early_mode() == 2 {
+                for item in &items {
+                    if let Late::Run(flight) = item {
+                        for &i in &flight.order {
+                            read_backs(flight.lists[i].host());
+                        }
+                    }
+                }
+            }
             let mut runs = Vec::with_capacity(items.len());
             for item in items {
                 match item {
@@ -6270,7 +6292,7 @@ impl Host {
                     // (Spans of their own: run opt1-ab's timeline had single
                     // frames of 22 and 45 ms in this stage, and nothing said
                     // in which part.)
-                    {
+                    if tell_early_mode() != 2 {
                         let _part = crate::timeline::span("landing: read-backs into title memory");
                         for &i in &flight.order {
                             read_backs(flight.lists[i].host());
