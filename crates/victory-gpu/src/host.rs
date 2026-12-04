@@ -11223,6 +11223,7 @@ impl Meter {
         spans::line(frames);
         crate::shadow::back_line(frames);
         crate::cache2::line(frames);
+        crate::watch::guard_frames_line(frames);
         submit_split_line(frames);
         fresh_open_line(frames);
         crate::heap_marks::line(frames);

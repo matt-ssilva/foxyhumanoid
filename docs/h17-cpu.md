@@ -161,6 +161,28 @@ ou mais: o nível 3 da h17f só acrescentou as menores, as que o jogo lê.
   comuns e das write-combined pequenas, que o jogo lê. Só a devolução sob demanda (buscar na placa quando a
   CPU toca, por cópia) tira isso com segurança.
 
+## 1f. Nível 2 de verdade: guardas descansando por frames (h17g, 2026-12-04)
+
+O que a CC1 e a L2 mostraram juntas: com `VICTORY_GUARD_HOT=50` e `VICTORY_STORE_BESIDE=1` já ligados por
+padrão, ~400 blocos de views ainda são protegidos de novo por frame. O motivo está na unidade: o descanso
+de 50 ms foi medido no upstream a ~60 fps (16 ms por frame) e aqui um frame leva ~77 ms; o bloco que o
+jogo escreve todo frame termina o descanso antes do frame seguinte, é protegido, falha e abre de novo.
+
+`VICTORY_GUARD_FRAMES=<n>` (novo; confirmado fora da lista padrão do launcher): o bloco aberto por uma
+falha no frame da sua guarda ou no seguinte descansa aberto por frames, um descanso que dobra a cada vez
+que isso se repete (2, 4, 8… até `n`) e volta a zero quando o bloco fica limpo por mais que o dobro do
+descanso. Enquanto descansa, conta como escrito a cada pergunta (a regra que já valia para `rest` e
+`hot`): nada se perde, ele é copiado a cada refresh que o pega, sem falha e sem troca de proteção. A
+regra está em `cache2/table.rs` (`next_rest`), com testes. Uma linha nova no log diz, por frame, quantos
+blocos foram abertos, quantos no frame da guarda ou no seguinte, quantas proteções foram poupadas e
+quantos blocos descansam.
+
+**Critério (escrito antes do teste):** release h17g, A/B intercalado 3+3, `VICTORY_GUARD_FRAMES=32` contra
+sem ele: fps a 6 mil desenhos **≥ +3%** (o ruído entre médias de 3 runs iguais foi 1,5%, L2A/L2B); mais
+um par em diagnóstico (h17gd): blocos protegidos de novo por frame e ms trocando proteções **−50%**; sem
+queda, sem defeito visual novo. O risco conhecido: blocos descansando são copiados a cada refresh que os
+pega; se isso custar mais que a troca de proteções, o refresh sobe e o critério de fps decide.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |

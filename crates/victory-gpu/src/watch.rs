@@ -1474,6 +1474,7 @@ struct Opened {
     at: std::time::Instant,
     others: Vec<usize>,
     hot: Option<std::time::Duration>,
+    frame: u64,
 }
 
 /// Those whose notes are not settled yet ([`settle`]), and how many.
@@ -1570,7 +1571,7 @@ fn open_unlocked(block: usize) -> bool {
     // After the protection: who settles it may let the block be guarded again.
     {
         let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-        opened.push(Opened { block, at, others, hot: hot() });
+        opened.push(Opened { block, at, others, hot: hot(), frame: crate::frame::current() });
         TO_SETTLE.store(opened.len(), SeqCst);
     }
     #[cfg(feature = "diagnostics")]
@@ -1600,7 +1601,7 @@ fn settle(g: &mut Guards) {
         TO_SETTLE.store(0, SeqCst);
         std::mem::take(&mut *opened)
     };
-    for Opened { block, at, mut others, hot } in opened {
+    for Opened { block, at, mut others, hot, frame } in opened {
         if g.aliased.contains(block) {
             if others.is_empty() {
                 // Guarded with its other views after the fault looked: they
@@ -1623,7 +1624,7 @@ fn settle(g: &mut Guards) {
             PUBLISHED.clear(block);
             PROTECTED.clear(block);
         }
-        g.opened_at(block, at, hot);
+        g.opened_at(block, at, hot, frame);
         // (Another fault may have told the same views: they are not clean
         // now, and its own block keeps them so, `protect_alias`.)
         for &other in &others {
@@ -2078,6 +2079,47 @@ fn hot() -> Option<std::time::Duration> {
     }
 }
 
+/// `VICTORY_GUARD_FRAMES=<n>` (1 to 256; unset: off): a view block that a
+/// write fault opens in the frame it was made read-only, or in the next,
+/// rests open for a number of frames that doubles each time that happens
+/// again, up to `n`, and falls back to none once the block stays clean for
+/// twice its rest. While it rests it counts as written at every asking, as
+/// for [`rest`] and [`hot`]: nothing is missed, it is copied at each refresh
+/// that takes it, with no fault and no change of protection.
+///
+/// Why frames: [`hot`]'s 50 ms (the launcher's default, measured upstream at
+/// about 60 fps, 16 ms a frame) ends before the next frame at ~13 fps (77 ms):
+/// the blocks the title writes every frame were made read-only and opened
+/// again every frame, ~400 a frame and 20 to 54 ms changing protections over
+/// all threads (run CC1, 2026-12-04; `docs/h17-cpu.md`, level 2).
+fn guard_frames() -> Option<u32> {
+    static MOST: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        std::env::var("VICTORY_GUARD_FRAMES").ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=256).contains(n))
+    })
+}
+
+/// Since the last line ([`guard_frames_line`]): write faults that opened a
+/// block, of them those in the frame of its guard or the next, protections
+/// left out because the block rests by frames.
+pub(crate) static GUARD_FRAMES_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// The line of [`guard_frames`], with the frames since the last.
+pub(crate) fn guard_frames_line(frames: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(most) = guard_frames() else { return };
+    if frames < 1.0 {
+        return;
+    }
+    let [opened, soon, left] = [0, 1, 2].map(|i| GUARD_FRAMES_STATS[i].swap(0, Relaxed) as f64 / frames);
+    let resting = guards().frames.values().filter(|&&(_, at, n)| n > 0 && crate::frame::current() < at + u64::from(n)).count();
+    tracing::info!(
+        "view guards by frames (VICTORY_GUARD_FRAMES={most}), per frame: {opened:.0} blocks opened by a write fault, \
+         {soon:.0} of them in the frame of their guard or the next; {left:.0} protections left out for a rest; \
+         {resting} blocks resting now"
+    );
+}
+
 struct Guards {
     /// Blocks we made read-only.
     protected: Blocks,
@@ -2105,6 +2147,10 @@ struct Guards {
     /// Blocks opened by a write fault, when ([`rest`]), and how long they
     /// rest for being written again and again ([`hot`]; zero if not).
     opened: std::collections::HashMap<usize, (std::time::Instant, std::time::Duration), std::hash::BuildHasherDefault<PageHash>>,
+    /// Of blocks a write fault opened, with [`guard_frames`]: the frame it was
+    /// last made read-only, the frame a fault last opened it, and the frames
+    /// it rests from then.
+    frames: std::collections::HashMap<usize, (u64, u64, u32), std::hash::BuildHasherDefault<PageHash>>,
 }
 
 impl Guards {
@@ -2114,17 +2160,41 @@ impl Guards {
 
     /// Whether `block` is left open for now: the title has just written it.
     fn rests(&self, block: usize, rest: std::time::Duration) -> bool {
-        self.opened.get(&block).is_some_and(|&(at, hot)| at.elapsed() < rest.max(hot))
+        self.opened.get(&block).is_some_and(|&(at, hot)| at.elapsed() < rest.max(hot)) || self.rests_by_frames(block)
+    }
+
+    /// Whether `block` rests by frames now ([`guard_frames`]).
+    fn rests_by_frames(&self, block: usize) -> bool {
+        guard_frames().is_some()
+            && self.frames.get(&block).is_some_and(|&(_, at, n)| n > 0 && crate::frame::current() < at + u64::from(n))
+    }
+
+    /// Blocks `[from, to)` were made read-only in frame `frame`: noted for
+    /// those a fault has opened before ([`guard_frames`]).
+    fn guarded_in(&mut self, from: usize, to: usize, frame: u64) {
+        if guard_frames().is_none() || self.frames.is_empty() {
+            return;
+        }
+        for block in from..to {
+            if let Some(e) = self.frames.get_mut(&block)
+                && self.protected.contains(block)
+            {
+                e.0 = frame;
+            }
+        }
     }
 
     /// A write fault opened `block`.
     fn opened(&mut self, block: usize) {
-        self.opened_at(block, std::time::Instant::now(), hot());
+        self.opened_at(block, std::time::Instant::now(), hot(), crate::frame::current());
     }
 
     /// A write fault opened `block` at `at`; `hot`, as the faulting thread
     /// found [`hot`].
-    fn opened_at(&mut self, block: usize, at: std::time::Instant, hot: Option<std::time::Duration>) {
+    fn opened_at(&mut self, block: usize, at: std::time::Instant, hot: Option<std::time::Duration>, frame: u64) {
+        if let Some(most) = guard_frames() {
+            self.opened_by_frames(block, frame, most);
+        }
         const MANY: usize = 1 << 13;
         if self.opened.len() >= MANY {
             self.opened.retain(|_, (at, hot)| at.elapsed() < (*hot).max(std::time::Duration::from_millis(50)));
@@ -2141,6 +2211,27 @@ impl Guards {
             })
             .unwrap_or_default();
         self.opened.insert(block, (at, hot));
+    }
+
+    /// A write fault opened `block` in frame `frame` ([`guard_frames`]): in
+    /// the frame of its guard or the next, its rest doubles (up to `most`);
+    /// clean for twice its rest since it was last opened, it rests no more.
+    fn opened_by_frames(&mut self, block: usize, frame: u64, most: u32) {
+        use std::sync::atomic::Ordering::Relaxed;
+        const MANY: usize = 1 << 15;
+        if self.frames.len() >= MANY {
+            self.frames.retain(|_, &mut (_, at, n)| frame < at + 2 * u64::from(n.max(1)) + 2);
+            if self.frames.len() >= MANY {
+                self.frames.clear();
+            }
+        }
+        GUARD_FRAMES_STATS[0].fetch_add(1, Relaxed);
+        let (guarded, opened, rest) = self.frames.get(&block).copied().unwrap_or((0, 0, 0));
+        let (rest, soon) = crate::cache2::next_rest(guarded, opened, rest, frame, most);
+        if soon {
+            GUARD_FRAMES_STATS[1].fetch_add(1, Relaxed);
+        }
+        self.frames.insert(block, (guarded, frame, rest));
     }
 
     /// `block`'s page is guarded together with its other views ([`ALIASED`]
@@ -2167,6 +2258,7 @@ static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     changing: Vec::new(),
     aliased: Blocks::new(),
     opened: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
+    frames: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
 });
 
 /// The guards' lock, with what faults opened without it settled first
@@ -2508,8 +2600,13 @@ fn guard_locked(
             }
         } else if !g.foreign.contains(&block) && !g.left_alone(block) && !g.rests(block, rest) {
             run = Some((run.map_or(block, |r| r.0), block + 1));
-        } else if let Some((from, to)) = run.take() {
-            protect(&mut g, from, to);
+        } else {
+            if g.rests_by_frames(block) {
+                GUARD_FRAMES_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            if let Some((from, to)) = run.take() {
+                protect(&mut g, from, to);
+            }
         }
     }
     if let Some((from, to)) = run {
@@ -2650,6 +2747,12 @@ fn is_view(start: usize, end: usize) -> bool {
 /// one of those is this memory written, and only a fault can say so.
 /// `VICTORY_VIEW_GUARD=0` leaves the other views as they are, as before.
 fn protect(g: &mut Guards, from: usize, to: usize) {
+    protect_noted(g, from, to);
+    g.guarded_in(from, to, crate::frame::current());
+}
+
+/// [`protect`] itself.
+fn protect_noted(g: &mut Guards, from: usize, to: usize) {
     #[cfg(feature = "diagnostics")]
     crate::faultbook::note(crate::faultbook::What::Taken, from, to, 0);
     protect_here(g, from, to);

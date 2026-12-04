@@ -335,6 +335,31 @@ fn classify(cpu_frames: u64, gpu_frames: u64, sums: &Sums, frames: u64) -> Class
     }
 }
 
+/// Level 2 (`VICTORY_GUARD_FRAMES`): a view block a write fault opened in
+/// frame `frame`, made read-only last in frame `guarded` (0: never noted),
+/// opened before in frame `opened` (0: never), resting `rest` frames from
+/// then. Opened in the frame of its guard or the next, its rest doubles (from
+/// 2, up to `most`); clean for more than twice its rest (plus 2) since it was
+/// last opened, it rests no more; else it keeps its rest. The new rest, and
+/// whether this was such a quick reopening.
+pub(crate) fn next_rest(
+    guarded: u64,
+    opened: u64,
+    rest: u32,
+    frame: u64,
+    most: u32,
+) -> (u32, bool) {
+    let soon = guarded != 0 && frame <= guarded + 1;
+    let cooled = opened != 0 && frame > opened + 2 * u64::from(rest.max(1)) + 2;
+    if soon {
+        ((rest.max(1) * 2).min(most), true)
+    } else if cooled {
+        (0, false)
+    } else {
+        (rest, false)
+    }
+}
+
 /// An allocation of title memory as the title asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Alloc {
@@ -431,6 +456,24 @@ mod tests {
 
     fn class_of(census: &Census, class: Class) -> Sums {
         census.by_class[class as usize]
+    }
+
+    #[test]
+    fn rests_double_on_quick_reopening_and_cool_down() {
+        // First fault: nothing known of a guard yet.
+        assert_eq!(next_rest(0, 0, 0, 10, 32), (0, false));
+        // Guarded in frame 10, opened again in 11: rests 2, then 4, 8, ...
+        assert_eq!(next_rest(10, 10, 0, 11, 32), (2, true));
+        assert_eq!(next_rest(13, 11, 2, 13, 32), (4, true));
+        assert_eq!(next_rest(17, 13, 4, 18, 32), (8, true));
+        assert_eq!(next_rest(40, 30, 16, 41, 32), (32, true));
+        assert_eq!(next_rest(80, 70, 32, 80, 32), (32, true));
+        // Opened two frames after its guard, not long after its last
+        // opening: keeps its rest.
+        assert_eq!(next_rest(20, 18, 8, 22, 32), (8, false));
+        // Clean for more than twice its rest: rests no more.
+        assert_eq!(next_rest(20, 18, 8, 18 + 2 * 8 + 3, 32), (0, false));
+        assert_eq!(next_rest(20, 18, 8, 18 + 2 * 8 + 2, 32), (8, false));
     }
 
     #[test]
