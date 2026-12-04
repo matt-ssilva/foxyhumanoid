@@ -87,6 +87,13 @@ pub(crate) fn read(at: usize) {
     }
 }
 
+/// Block `at` was made unreadable to sample the title's reads.
+pub(crate) fn sampled(at: usize) {
+    if census_on() {
+        TABLE.note_sampled(at / table::BLOCK);
+    }
+}
+
 /// The title allocated `[at, at + len)` (`victory-hle`'s `XMemVirtualAlloc`):
 /// what it asked for (`protect`, `kind`, whether a reservation that physical
 /// pages are mapped into later) and from where in its main image (`site`, an
@@ -199,6 +206,36 @@ pub(crate) fn line(frames: f64) {
             .collect::<Vec<_>>()
             .join("; ")
     };
+    if crate::watch::read_samples() != 0 {
+        // Of the blocks sampled in the window, by allocation: how many the
+        // title read (a block can be sampled more than once).
+        let mut by: Vec<(usize, u64, u64)> = Vec::new();
+        for (&(owner, _), sums) in &census.by_owner {
+            if sums.sampled == 0 && sums.reads == 0 {
+                continue;
+            }
+            let read = u64::from(sums.reads > 0) * sums.blocks;
+            match by.iter_mut().find(|e| e.0 == owner) {
+                Some(e) => {
+                    e.1 += sums.sampled;
+                    e.2 += read;
+                }
+                None => by.push((owner, sums.sampled, read)),
+            }
+        }
+        by.sort_unstable_by_key(|e| std::cmp::Reverse(e.1));
+        by.truncate(TOP + 2);
+        let text: Vec<String> = by
+            .iter()
+            .map(|&(owner, sampled, read)| {
+                format!("{} sampled {sampled}, read {read}", name(owner))
+            })
+            .collect();
+        tracing::info!(
+            "new copy cache census of reads, by allocation (blocks sampled, of them read by the title): {}",
+            text.join("; ")
+        );
+    }
     let gpu_only = top(&|class, s| if class == Class::GpuOnly { s.gpu } else { 0 });
     let read_written = top(&|class, s| {
         if matches!(class, Class::Upload | Class::Sometimes | Class::Mixed) {
@@ -209,11 +246,13 @@ pub(crate) fn line(frames: f64) {
     });
     if crate::watch::read_samples() != 0 {
         use std::sync::atomic::Ordering::Relaxed;
-        let [title, ours, writes, made, timed] = [0, 1, 2, 3, 4].map(|i| crate::watch::READ_SAMPLE[i].load(Relaxed));
+        let [title, ours, writes, made, timed, ours_only] =
+            [0, 1, 2, 3, 4, 5].map(|i| crate::watch::READ_SAMPLE[i].load(Relaxed));
         tracing::info!(
             "new copy cache census of reads (VICTORY_CACHE2_READS=1 in {}), since the start: {made} blocks shaders \
-             wrote made unreadable for a moment, {title} read by the title before they were given back, {ours} by us, \
-             {writes} written, {timed} given back untouched",
+             wrote made unreadable for a moment, {title} read by the title before they were given back, {ours} touches \
+             of ours (the block made unreadable again after each), {writes} written, {timed} given back untouched, \
+             {ours_only} given back touched by us alone",
             crate::watch::read_samples()
         );
     }

@@ -3617,8 +3617,15 @@ static UNREADABLE_SINCE: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new(
 /// look ([`sample_reads_tick`]), once the bytes are in.
 static TO_SAMPLE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// Since the start: reads of the title's that faulted in such a block, ours,
-/// writes (anyone's), blocks made unreadable, given back by time.
-pub(crate) static READ_SAMPLE: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+/// writes (anyone's), blocks made unreadable, given back by time untouched,
+/// given back by time after only our own touches.
+pub(crate) static READ_SAMPLE: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// Blocks given back for an access of ours, made unreadable again at the next
+/// look while their time lasts (the frame they were first made so): else a
+/// read of the title's after ours would never be seen.
+static SAMPLE_AGAIN: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new());
+/// Of the blocks being sampled, those only we have touched so far.
+static OURS_ONLY: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
 /// Shaders' bytes are about to land in `[at, at + len)`: some of its blocks
 /// are picked.
@@ -3656,9 +3663,21 @@ fn sample_reads_tick() {
         .filter(|&(_, &since)| frame >= since + SAMPLE_FRAMES)
         .map(|(&block, _)| block)
         .collect();
+    let expired = |block: usize| {
+        let ours = OURS_ONLY.lock().unwrap_or_else(|e| e.into_inner()).remove(&block);
+        READ_SAMPLE[if ours { 5 } else { 4 }].fetch_add(1, Relaxed);
+    };
     for block in old {
-        if give_back(block) {
-            READ_SAMPLE[4].fetch_add(1, Relaxed);
+        if give_back(block).is_some() {
+            expired(block);
+        }
+    }
+    let again = std::mem::take(&mut *SAMPLE_AGAIN.lock().unwrap_or_else(|e| e.into_inner()));
+    for (block, since) in again {
+        if frame >= since + SAMPLE_FRAMES {
+            expired(block);
+        } else if UNREADABLE.any(block, block + 1) || !make_unreadable(block, since) {
+            OURS_ONLY.lock().unwrap_or_else(|e| e.into_inner()).remove(&block);
         }
     }
     let picked = std::mem::take(&mut *TO_SAMPLE.lock().unwrap_or_else(|e| e.into_inner()));
@@ -3675,6 +3694,7 @@ fn sample_reads_tick() {
         }
         if make_unreadable(block, frame) {
             READ_SAMPLE[3].fetch_add(1, Relaxed);
+            crate::cache2::sampled(block * BLOCK);
         }
     }
 }
@@ -3719,14 +3739,12 @@ fn make_unreadable(block: usize, frame: u64) -> bool {
     false
 }
 
-/// Gives block `block` its read access back. Whether we had made it
-/// unreadable and this call gave it back.
-fn give_back(block: usize) -> bool {
+/// Gives block `block` its read access back. The frame it was made
+/// unreadable at, if we had made it so and this call gave it back.
+fn give_back(block: usize) -> Option<u64> {
     use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, PAGE_READWRITE, VirtualProtect};
     let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
-    if since.remove(&block).is_none() {
-        return false;
-    }
+    let made = since.remove(&block)?;
     let mut old = 0;
     // SAFETY: a block we made unreadable, still the title's (a freed one is
     // forgotten first, [`forget_unreadable`]).
@@ -3737,7 +3755,7 @@ fn give_back(block: usize) -> bool {
         }
     }
     UNREADABLE.clear(block);
-    true
+    Some(made)
 }
 
 /// Gives back the blocks of `[at, at + len)` we made unreadable (before our
@@ -3772,6 +3790,12 @@ fn forget_unreadable(at: usize, len: usize) {
         since.remove(&block);
         UNREADABLE.clear(block);
     }
+    drop(since);
+    let mut again = SAMPLE_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+    let gone: Vec<usize> = again.range(first..last).map(|(&b, _)| b).filter(|&b| len != 0 || b == first).collect();
+    for block in gone {
+        again.remove(&block);
+    }
 }
 
 /// The runtime is about to have the kernel read title memory
@@ -3787,7 +3811,7 @@ pub fn kernel_will_read(at: usize, len: usize) {
 fn unreadable_fault(at: usize, read: bool, title: bool) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     let block = at / BLOCK;
-    if !give_back(block) {
+    let Some(since) = give_back(block) else {
         // Another thread is giving it back: once its bit is clear.
         let began = std::time::Instant::now();
         while UNREADABLE.any(block, block + 1) {
@@ -3797,17 +3821,21 @@ fn unreadable_fault(at: usize, read: bool, title: bool) -> bool {
             std::thread::yield_now();
         }
         return true;
-    }
+    };
     match (read, title) {
         (true, true) => {
             READ_SAMPLE[0].fetch_add(1, Relaxed);
+            OURS_ONLY.lock().unwrap_or_else(|e| e.into_inner()).remove(&block);
             crate::cache2::read(at);
         }
         (true, false) => {
             READ_SAMPLE[1].fetch_add(1, Relaxed);
+            OURS_ONLY.lock().unwrap_or_else(|e| e.into_inner()).insert(block);
+            SAMPLE_AGAIN.lock().unwrap_or_else(|e| e.into_inner()).insert(block, since);
         }
         (false, _) => {
             READ_SAMPLE[2].fetch_add(1, Relaxed);
+            OURS_ONLY.lock().unwrap_or_else(|e| e.into_inner()).remove(&block);
         }
     }
     true

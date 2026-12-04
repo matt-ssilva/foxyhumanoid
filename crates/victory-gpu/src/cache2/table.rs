@@ -51,6 +51,8 @@ pub(crate) struct Block {
     taken: AtomicU64,
     /// Reads of the title's own code after shaders wrote it (sampled).
     reads: AtomicU32,
+    /// Times it was made unreadable to sample those reads.
+    sampled: AtomicU32,
 }
 
 /// What a block was in a window. The order is the report's.
@@ -108,6 +110,7 @@ pub(crate) struct Sums {
     pub(crate) stream: u64,
     pub(crate) taken: u64,
     pub(crate) reads: u64,
+    pub(crate) sampled: u64,
 }
 
 impl Sums {
@@ -118,6 +121,7 @@ impl Sums {
         self.stream += other.stream;
         self.taken += other.taken;
         self.reads += other.reads;
+        self.sampled += other.sampled;
     }
 }
 
@@ -258,6 +262,14 @@ impl<const N: usize> Table<N> {
         }
     }
 
+    /// Block `block` was made unreadable to sample the title's reads.
+    pub(crate) fn note_sampled(&self, block: usize) {
+        if let Some(state) = self.block(block, true) {
+            state.sampled.fetch_add(1, Relaxed);
+            state.touched.store(1, Relaxed);
+        }
+    }
+
     /// Ends the window of `frames` frames: what each block touched in it
     /// held, by class and owner, the blocks emptied for the next.
     pub(crate) fn scan(&self, frames: u64, allocs: &Allocs) -> Census {
@@ -283,6 +295,7 @@ impl<const N: usize> Table<N> {
                     stream: state.stream_bytes.swap(0, Relaxed),
                     taken: state.taken.swap(0, Relaxed),
                     reads: u64::from(state.reads.swap(0, Relaxed)),
+                    sampled: u64::from(state.sampled.swap(0, Relaxed)),
                 };
                 let class = classify(cpu_frames, gpu_frames, &sums, frames);
                 census.by_class[class as usize].add(&sums);
@@ -483,9 +496,11 @@ mod tests {
     fn a_read_after_the_gpu_makes_it_go_back() {
         let t = table();
         t.note_landed(2 * BLOCK, 64, 1);
+        t.note_sampled(2);
         t.note_read(2);
         let c = t.scan(1, &Allocs::new());
         assert_eq!(class_of(&c, Class::GpuRead).reads, 1);
+        assert_eq!(class_of(&c, Class::GpuRead).sampled, 1);
     }
 
     #[test]
