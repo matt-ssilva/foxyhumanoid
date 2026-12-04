@@ -3603,6 +3603,16 @@ pub(crate) fn read_samples() -> usize {
     })
 }
 
+/// `VICTORY_CACHE2_READS_WC=1` (with [`read_samples`]): write-combined
+/// memory is sampled too, where by the console's contract the title writes
+/// and does not read, and where most of what shaders write lands; upstream's
+/// experiment of leaving all of it on the card (`VICTORY_WC_NO_BACK`) made
+/// cutscenes go dark for small results read back (exposure). Off by default.
+fn read_samples_wc() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| read_samples() != 0 && std::env::var_os("VICTORY_CACHE2_READS_WC").is_some_and(|v| v == "1"))
+}
+
 /// Frames a block stays unreadable, unless an access gives it back first.
 const SAMPLE_FRAMES: u64 = 4;
 /// Blocks unreadable at a time, at most.
@@ -3611,8 +3621,8 @@ const SAMPLE_MOST: usize = 64;
 /// Blocks we made unreadable, a bit each (set before the protection,
 /// cleared after it is given back).
 static UNREADABLE: Bits = Bits::new();
-/// Of those, the frame each was made so.
-static UNREADABLE_SINCE: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new());
+/// Of those, the frame each was made so and the protection it had.
+static UNREADABLE_SINCE: Mutex<BTreeMap<usize, (u64, u32)>> = Mutex::new(BTreeMap::new());
 /// Blocks shaders' bytes landed in, picked to be made unreadable at the next
 /// look ([`sample_reads_tick`]), once the bytes are in.
 static TO_SAMPLE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -3660,7 +3670,7 @@ fn sample_reads_tick() {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .filter(|&(_, &since)| frame >= since + SAMPLE_FRAMES)
+        .filter(|&(_, &(since, _))| frame >= since + SAMPLE_FRAMES)
         .map(|(&block, _)| block)
         .collect();
     let expired = |block: usize| {
@@ -3688,7 +3698,7 @@ fn sample_reads_tick() {
         if UNREADABLE.any(block, block + 1)
             || PROTECTED.any(block, block + 1)
             || ALIASED.any(block, block + 1)
-            || crate::shadow::is_write_combined((block * BLOCK) as u64, BLOCK as u64)
+            || (!read_samples_wc() && crate::shadow::is_write_combined((block * BLOCK) as u64, BLOCK as u64))
         {
             continue;
         }
@@ -3703,7 +3713,8 @@ fn sample_reads_tick() {
 /// read-write memory. Whether it was made so.
 fn make_unreadable(block: usize, frame: u64) -> bool {
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_NOACCESS, PAGE_READWRITE, VirtualProtect, VirtualQuery,
+        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_NOACCESS, PAGE_READWRITE, PAGE_WRITECOMBINE, VirtualProtect,
+        VirtualQuery,
     };
     let at = block * BLOCK;
     // SAFETY: plain data filled in by the query.
@@ -3713,7 +3724,7 @@ fn make_unreadable(block: usize, frame: u64) -> bool {
     if n == 0
         || info.State != MEM_COMMIT
         || info.Type != MEM_PRIVATE
-        || info.Protect != PAGE_READWRITE
+        || !(info.Protect == PAGE_READWRITE || read_samples_wc() && info.Protect == PAGE_READWRITE | PAGE_WRITECOMBINE)
         || (info.BaseAddress as usize).saturating_add(info.RegionSize) < at + BLOCK
     {
         return false;
@@ -3721,12 +3732,12 @@ fn make_unreadable(block: usize, frame: u64) -> bool {
     let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
     // The bit before the protection: who faults in between finds it.
     UNREADABLE.set(block);
-    since.insert(block, frame);
+    since.insert(block, (frame, info.Protect));
     let mut old = 0;
     // SAFETY: private read-write memory of the title's, given back by
     // `give_back` (an access, our writes, time) or forgotten when freed.
     let made = unsafe { VirtualProtect(at as *const _, BLOCK, PAGE_NOACCESS, &mut old) } != 0;
-    if made && old == PAGE_READWRITE {
+    if made && old == info.Protect {
         return true;
     }
     if made {
@@ -3742,16 +3753,21 @@ fn make_unreadable(block: usize, frame: u64) -> bool {
 /// Gives block `block` its read access back. The frame it was made
 /// unreadable at, if we had made it so and this call gave it back.
 fn give_back(block: usize) -> Option<u64> {
-    use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, PAGE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, VirtualProtect};
     let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
-    let made = since.remove(&block)?;
+    let (made, was) = since.remove(&block)?;
     let mut old = 0;
     // SAFETY: a block we made unreadable, still the title's (a freed one is
     // forgotten first, [`forget_unreadable`]).
     unsafe {
-        if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0 && old != PAGE_NOACCESS {
+        let at = (block * BLOCK) as *const _;
+        // (Write-combined memory may refuse its modifier back: then plain
+        // read-write, never left unreadable.)
+        let back = VirtualProtect(at, BLOCK, was, &mut old) != 0
+            || VirtualProtect(at, BLOCK, windows_sys::Win32::System::Memory::PAGE_READWRITE, &mut old) != 0;
+        if back && old != PAGE_NOACCESS {
             // Changed by someone else since: theirs stands.
-            VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
+            VirtualProtect(at, BLOCK, old, &mut old);
         }
     }
     UNREADABLE.clear(block);
