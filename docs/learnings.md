@@ -104,6 +104,7 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | CC5 | h17ed | igual à CC4 | 102 / 9,8 (diag; a amostragem custa) | — | sem queda, 13 acessos refeitos. **Na alocação write-combined de 1.339 MB (title+0x1e1d4db) o jogo leu 0 de 13.321 amostras**; na privada de 1.218 MB (title+0x1e1d186), 107 de 776 |
 | L3A1–3 | h17f (release) | `VICTORY_CACHE2=3` (nível 3, primeira forma) | 78,9 / 75,8 / 75,4 → **76,7 / 13,0** (a 12k: 103,0) | 9,1–9,6 | **não passou** (critério ≥ +5%): o vigia pegou o jogo lendo **0x989a5f190**, na alocação write-combined de 1.339 MB (title+0x1e1d4db), nas três runs, logo no começo; a alocação voltou a ter devolução e o nível 3 ficou quase desligado |
 | L3B1–3 | h17f (release) | base, intercalada com as A | 74,8 / 74,8 / 74,2 → **74,6 / 13,4** (a 12k: 103,3) | 9,6–9,8 | a régua da tarde (pode diferir da SP1 da noite por estado do PC) |
+| L2A/L2B | h16 (release) + h16d | "nível 2, primeira forma": `VICTORY_STORE_BESIDE=1 VICTORY_GUARD_HOT=50` | A 74,0 / 75,6 / 74,8 → 74,8; "B" 75,4 / 76,1 / 76,3 → 75,9 (a 12k: 102,8 contra 105,6) | — | **inválido**: os dois interruptores já estão na lista padrão do launcher desde 28/11 (upstream, sessão opt1); as oito runs tiveram a mesma configuração. Serve de medida de ruído: configurações iguais, 1,5% de diferença nas médias de 3 (lição 45) |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -345,4 +346,11 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     para os blocos onde algo foi devolvido; o vigia do nível 3, que amostra os intervalos deixados na placa,
     viu o jogo ler 0x989a5f190 ali nas três runs. Um buffer pequeno lido de volta, como a exposição das
     cutscenes escuras do upstream. Amostra sem leitura não prova que não há leitura.
+45. **Ler a lista padrão do launcher antes de tratar um interruptor como novo** (2026-12-04). O "nível 2,
+    primeira forma" (`VICTORY_STORE_BESIDE=1 VICTORY_GUARD_HOT=50`) e o caminho base do "nível 3"
+    (`VICTORY_WC_NO_BACK=1`, `MIN_KB=1024`) já estavam ligados por padrão (`launcher/Launcher.cs`, a lista
+    de interruptores): o A/B do nível 2 comparou a mesma configuração dos dois lados, e o nível 3 só
+    acrescentou as cópias write-combined de menos de 1 MB, justamente as que o jogo lê (o vigia pegou
+    0x989a5f190). Antes de propor ou medir um interruptor: `grep` dele no `Launcher.cs` e no cabeçalho
+    `switches:` do último log. Como a lição 40, mas para o que já está ligado.
 

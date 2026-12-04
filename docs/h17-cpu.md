@@ -145,6 +145,22 @@ bloco). No upstream os dois juntos cortaram a espera pelas guardas de 8,7 para 2
 mais um par em diagnóstico (h16d): ms trocando proteções por frame **−50%**; sem queda e sem defeito
 visual novo.
 
+**Resultado (L2A/L2B):** inválido. Os dois interruptores já estão na lista padrão do launcher desde 28/11
+(lição 45), então as oito runs tiveram a mesma configuração (A 74,8 e "B" 75,9 ms: é o ruído). Os
+20–54 ms trocando proteções e os ~400 blocos refeitos por frame da CC1 já são **com** eles ligados. Pela
+mesma lista, `VICTORY_WC_NO_BACK=1` (`MIN_KB=1024`) já deixava na placa as cópias write-combined de 1 MB
+ou mais: o nível 3 da h17f só acrescentou as menores, as que o jogo lê.
+
+**O que sobra, e pede código novo:**
+- **Guardas das views (nível 2 de verdade):** ~400 blocos protegidos de novo por frame, 20–54 ms de
+  proteções, mesmo com o descanso de 50 ms e as escritas feitas pela outra view. Próximo passo: medir por
+  bloco (o censo já sabe quais blocos o jogo escreve na maioria dos frames) quanto da troca vem de blocos
+  que voltam a abrir logo depois, e deixá-los abertos de vez enquanto forem quentes, com o refresh
+  comparando palavra a palavra o que sobe.
+- **Devolução fora da write-combined grande (nível 3 de verdade):** os 8,6 MB por frame vêm de cópias
+  comuns e das write-combined pequenas, que o jogo lê. Só a devolução sob demanda (buscar na placa quando a
+  CPU toca, por cópia) tira isso com segurança.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
