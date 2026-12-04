@@ -540,6 +540,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     let now = j.ahead_asked;
     for (page, parts) in written {
         j.note(page, parts, now);
+        crate::cache2::written(page, parts);
     }
 }
 
@@ -892,6 +893,7 @@ fn ask_rest(ranges: &[(usize, usize)]) {
     j.ahead_asked = now;
     for (page, parts) in written {
         j.note(page, parts, now);
+        crate::cache2::written(page, parts);
     }
     let kept = !ahead.is_empty();
     j.kept = kept;
@@ -917,6 +919,8 @@ pub(crate) fn ask_once_end() {
 /// stands (the title's buffer copies, done at submission): its pages count
 /// as written after that asking, so the refreshes that follow copy them.
 pub(crate) fn wrote(at: usize, len: usize) {
+    // (Ours, for a buffer copy of the title's: what the card would have written.)
+    crate::cache2::landed(at, len);
     if !kept() || len == 0 {
         return;
     }
@@ -1068,6 +1072,7 @@ pub(crate) fn writes_into(start: usize, end: usize, guarded: bool, out: &mut Vec
         let now = next_asking();
         for &(page, parts) in &pages {
             j.note(page, parts, now);
+            crate::cache2::written(page, parts);
         }
         j.written_in_into(first, last, out);
         now
@@ -2261,6 +2266,7 @@ impl std::hash::Hasher for PageHash {
 
 /// What shaders wrote is about to go into title memory at `[at, at + len)`.
 pub(crate) fn landing(at: usize, len: usize) {
+    crate::cache2::landed(at, len);
     {
         let frame = crate::frame::current();
         let (first, last) = (at / KERNEL_PAGE, (at + len.max(1) - 1) / KERNEL_PAGE);
@@ -2295,6 +2301,9 @@ pub(crate) fn landing(at: usize, len: usize) {
 /// Returns the note's number, and for each 64 KiB block noted the number of
 /// the block's last write before (0: none is known).
 pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, Vec<(usize, u64)>) {
+    for &(at, len) in spans {
+        crate::cache2::landed(at, len);
+    }
     let mut before = Vec::with_capacity(spans.len());
     let noted;
     // The same pages at other addresses: copies of the memory there have not
@@ -2580,6 +2589,7 @@ pub(crate) fn guard_ahead(ranges: &[(usize, usize)]) {
         let now = next_asking();
         for &page in &written {
             j.note(page, WHOLE, now);
+            crate::cache2::written(page, WHOLE);
         }
         drop(j);
         publish(&written);
@@ -2932,6 +2942,14 @@ pub fn writing(at: usize, len: usize) {
     crate::descriptor::host::remapped(at, len);
 }
 
+/// [`writing`], as the runtime calls it (`kernel_will_write`): before the
+/// kernel or DirectStorage writes title memory `[at, at + len)` for the
+/// title (counted as streamed in by the new copy cache's census).
+pub fn kernel_will_write(at: usize, len: usize) {
+    crate::cache2::streamed(at, len);
+    writing(at, len);
+}
+
 /// The kernel writes title memory `[at, at + len)` until what this returns
 /// is dropped ([`kernel_writing`]).
 pub struct KernelWrite(usize, usize);
@@ -2943,6 +2961,7 @@ pub struct KernelWrite(usize, usize);
 /// write fail (the kernel does not fault into our handler): a read cut
 /// short, which the title takes for what the file holds.
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
+    crate::cache2::streamed(at, len);
     // The kernel's write does not fault into the handler.
     materialize(at, len);
     let (first, last) = (at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
@@ -3028,6 +3047,7 @@ pub fn title_memory_written(at: usize, len: usize, pages: bool) {
     if len == 0 {
         return;
     }
+    crate::cache2::streamed(at, len);
     let mode = page_writes();
     let end = at.saturating_add(len);
     if pages {
@@ -3355,6 +3375,7 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 /// of the next memory at the address.
 pub fn title_memory_freed(at: usize, len: usize) {
     crate::shadow::write_combined_freed(at, len);
+    crate::cache2::title_freed(at, len);
     let mut g = guards();
     let first = at / BLOCK;
     let noted = [g.protected.range(first..).next(), g.absent.range(first..).next(), g.foreign.range(first..).next().copied()];

@@ -106,6 +106,8 @@ pub extern "system" fn XMemVirtualAlloc(
         },
     };
     let asked = protect;
+    // (As asked, page-size bits and all, for the new copy cache's census.)
+    let asked_kind = kind;
     let mut protect = match protect & HOST_PROTECTION {
         0 => PAGE_NOACCESS,
         p => p,
@@ -183,6 +185,9 @@ pub extern "system" fn XMemVirtualAlloc(
     }
     if !at.is_null() && !placeholder {
         victory_gpu::title_memory_allocated(at as usize, size);
+    }
+    if !at.is_null() && victory_gpu::cache2_census_on() {
+        victory_gpu::cache2_title_allocated(at as usize, size, asked, asked_kind, placeholder, title_site());
     }
     // Write-combined: memory the title's CPU writes and does not read.
     if !at.is_null() && asked & 0x400 != 0 {
@@ -2562,6 +2567,19 @@ enum Touch {
     Asked,
     /// A call of the title's about the memory.
     TitleCall,
+}
+
+/// Where in the title's main image the call into us that is running came
+/// from (an offset, the same in every run), for the new copy cache's census:
+/// the first frame of the stack that lies in that image. `None` if the walk
+/// found none (it can come back short).
+fn title_site() -> Option<usize> {
+    use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
+    let base = crate::runtime::main_image()?;
+    let mut frames = [std::ptr::null_mut(); 24];
+    // SAFETY: room for as many frames as asked for.
+    let n = unsafe { RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut()) };
+    frames[..usize::from(n)].iter().map(|&f| f as usize).find(|&f| title_code(f)).map(|f| f - base)
 }
 
 /// Whether `code` lies in the title's main image.
