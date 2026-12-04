@@ -88,6 +88,8 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | C1 | h15 | base do A/B (mesmo binário, `VICTORY_TELL_EARLY` desligado) | 85,6 / 11,68 (a 12k: 8,49) | 8,9 | referência do A/B |
 | C2 | h15 | `VICTORY_TELL_EARLY=1`: o jogo avisado antes da devolução do que os shaders escreveram | **78,8 / 12,70** (a 12k: 9,14) | 9,2 | **+8,7% / +7,7%**: o jogo esperava o nosso pouso; a placa parada "com o jogo sem submeter" caiu de ~9 para ~0,4 ms por frame, a espera do present de 22 para 11 ms. O spin do jogo quase não mudou (38% → 35%): ele espera outra coisa |
 | C3 | h15b | `VICTORY_TELL_EARLY=2`: as leituras explícitas (queries, cópias de leitura) entram antes do aviso; só a devolução do que os shaders escreveram fica para depois | 79,1 / 12,64 (a 12k: 9,02) | 9,1 | mantém o ganho (+8,2% / +6,2%) com menos risco; 4 runs de estabilidade e o teste visual do Matt antes de virar padrão |
+| C4 | h15b | igual à C3 | 84,8 / 11,80 (a 12k: 8,66) | 8,7 | **derruba o "+8%"**: mesma configuração, ~7% mais lenta que a C3; o tempo de tradução por chamada variou 7,05 → 8,44 µs (lição 41) |
+| C5 | h15b | base (aviso antecipado desligado) | 83,0 / 12,05 | 8,9 | — |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -295,4 +297,13 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     jogo no lugar" como a melhor proposta; ela estava na tabela de descartes (`VICTORY_INPLACE` /
     `VICTORY_PORT_CONSTANTS`: placa a 97–98%, ~10 fps). A regra 6 do roteiro existe para isso: ler §2 antes
     de qualquer proposta, não depois.
+41. **Uma run não decide nada abaixo de ~10%** (C1–C5, 2026-12-03 à noite). Com o mesmo binário e a mesma
+    configuração, duas runs deram 79,1 e 84,8 ms a 6 mil desenhos (C3, C4): o tempo de tradução por chamada
+    varia ±10% entre runs (6,8–8,4 µs), e nas threads de tradução das runs lentas ~15% do tempo rodando está
+    no kernel (`win32u`), 77% disso criando blocos de scratch (`CreateCommittedResource` + `MakeResident` em
+    `take_chunk`) e 19% criando buffers de leitura de textura no fechamento de cada lista. As runs com "pressão
+    de memória" (commit livre ~4 GB com o processo em ~19,7 GB) saíram mais rápidas em 3 de 3. Consequência: o
+    "+8%" da C2 não estava provado, e os descartes de hoje baseados numa run só (S3, S4, V1) também não estão.
+    Daqui em diante: A/B intercalado com pelo menos 3 runs de cada lado, o tempo de tradução por chamada e a
+    pressão de memória anotados em cada run (`scripts/series.py` no PC).
 
