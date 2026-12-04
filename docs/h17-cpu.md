@@ -212,6 +212,109 @@ cada troca, não deixar de proteger: juntar os blocos vizinhos numa só chamada 
 blocos) e tirar as views apelidadas do caminho. Isso tem de ser medido antes de ser codado: quantos dos
 407 blocos têm vizinho protegido na mesma pergunta.
 
+## 1g. Nível 3 de verdade: devolução sob demanda por cópia (desenho, 2026-12-04)
+
+Escrito antes do código. Interruptor novo `VICTORY_LAZY_BACK=1`, desligado por padrão. Conferido que o
+nome não existe no código nem no cabeçalho `switches:` do último log (lição 45).
+
+**Por que (G2DB, base em diagnóstico, fase de mundo, por frame) [V]:**
+- 16,6 MB buscados na placa, **11,2 MB deles de memória write-combined**; 430 pedaços pousados, 6,9 MB
+  com algum byte novo.
+- As cópias que mais buscam são write-combined pequenas que o jogo nunca escreve:
+  0x141ba90000 e 0x141b910000 (1,03 MB cada), 0x95f176ed0 (0,82 MB), 0x95f2461d0 (0,72 MB), todas com 0
+  MB subindo.
+- A thread da volta passa **31,3 ms pousando**. A mescla soma 12,7 ms nas threads de pouso, e gravar
+  as listas de leitura de volta leva mais 14,2 ms.
+- Na placa entram as passadas de hash e comparação dessas cópias. A placa fica ocupada 86–94% do frame.
+
+São exatamente as cópias de menos de 1 MB que a primeira forma (h17f) deixou na placa. Ela não pôde
+ficar porque o jogo leu uma delas (0x989a5f190), e a decisão por alocação desligou 1,3 GB. As de 1 MB
+ou mais já ficam na placa sem volta nenhuma (`VICTORY_WC_NO_BACK=1`, padrão).
+
+**O modelo:** a faixa preguiçosa é o caminho de hoje com o pouso adiado até alguém tocar. Para a cópia,
+a escrita dos shaders continua "em voo": a faixa fica declarada em `Flights`, então o estágio 2
+(`merge_under_writes`) trata uma escrita do jogo como trata hoje uma escrita sob voo. A diferença é que
+a submissão não faz comparação, busca nem pouso dessa faixa: a placa guarda a verdade, e as páginas da
+faixa na memória do jogo ficam **sem acesso**. Quando alguém toca, a faixa volta exatamente como o
+relay a pousaria: os bytes de agora contra a referência, que é o lado da CPU da cópia (`merge_piece`).
+Um byte que só o jogo mudou continua do jogo, e um byte que a placa mudou vai para a memória do jogo e
+para a referência.
+
+**Quem entra (primeira etapa):** cópias na placa (`carded`) com memória write-combined, sem view nem
+reserva de páginas físicas, que nenhuma outra cópia viva ou textura cobre, com até 16 MB declarados. Só
+as páginas de 4 KiB inteiras dentro da faixa ficam sem acesso; as pontas que dividem página com
+memória de fora seguem o caminho de hoje. Cópia que o jogo tocou passa a devolver como hoje, com um
+descanso que dobra (2, 4, 8… até 256 frames, a regra `next_rest`). Depois do descanso ela tenta de
+novo.
+
+**Os casos difíceis, e o que cada um faz:**
+
+1. **O jogo lê depois de saber que a escrita terminou** (o relay já avisou a cerca ou a escrita de fim
+   de pipe). É o caso normal. A falha de página espera o serviço de volta e recebe os bytes exatos da
+   última escrita avisada. Espera sem limite: a escrita já terminou na placa, então só falta a cópia.
+2. **Duas escritas seguidas na mesma faixa sem ninguém ler.** A escrita N+1 vai sobrescrever na placa o
+   que N deixou, e o jogo pode ler o resultado de N depois do aviso de N e antes do de N+1. Hoje a busca
+   logo depois das listas de N guarda esse retrato. Aqui, quando N+1 declara uma faixa ainda preguiçosa,
+   a lista de sincronia de N+1 (que roda antes das listas dela, depois de N na fila) copia a faixa para
+   um **retrato na própria placa**. São dois por cópia, alternados, e uma cópia de placa para placa de 1
+   MB leva microssegundos. Uma cerca nova logo depois da lista de sincronia diz quando o retrato está
+   pronto. A volta busca do retrato da última escrita avisada, se uma escrita posterior já começou, e
+   da cópia na placa se não começou.
+3. **O jogo lê antes do aviso** (corrida, ou dado vizinho na mesma página). No console ele leria o que
+   estiver lá. Aqui a falha espera a escrita terminar, com limite de 2 s. Se o limite estoura (a escrita
+   espera algo que a própria thread faria), a build de diagnóstico para alto, com o endereço, a cópia e
+   a escrita. A release devolve a página como está e marca a faixa para comparar na cabeça da próxima
+   lista de sincronia, antes de qualquer envio. É a comparação de hoje, um passo atrasada, então nada
+   que o jogo escreva nesse meio se perde.
+4. **Nosso código e o kernel.** Todo caminho nosso que escreve na memória do jogo, ou no lado da CPU de
+   uma cópia, devolve a faixa antes:
+   - cópias no lugar (`placed_copy`), passos que leem memória do jogo sob voo (ponto 2 de `late`);
+   - `kernel_writing`, `kernel_will_write`, `kernel_will_read`;
+   - ganchos novos em `WriteFile`, `fwrite`, `send`, `sendto`, `WSASend`, que hoje vão direto ao Windows;
+     o kernel não cai no nosso tratador.
+   - Cópia liberada, ou sumindo na varredura: devolve antes. Memória do jogo liberada: esquece a faixa,
+     sem devolver.
+
+   Uma falha nossa numa faixa preguiçosa que nenhuma dessas verificações pegou é um caminho esquecido.
+   Na cópia segura ela cai na saída de falha; na build de diagnóstico é erro alto, com o lugar.
+
+**O serviço de volta:** uma thread própria com fila de cópia, alocador, lista, buffer de leitura de volta
+e cerca próprios. Buffers no D3D12 podem ser lidos por várias filas ao mesmo tempo enquanto uma outra
+escreve, e voltam ao estado comum quando a execução termina (fontes abaixo), e os bytes lidos aqui não
+são os que uma escrita posterior está escrevendo, pelo caso 2. O serviço não pega a trava de submissão:
+a falha de um thread do jogo nunca espera a nossa thread de envio. Pega só a trava de mescla da cópia,
+como o relay.
+
+**Linhas novas no log (por frame):**
+- faixas que ficaram na placa e MB que deixaram de ser comparados e buscados;
+- retratos feitos;
+- voltas sob demanda, por quem (código do jogo, gancho de kernel, caminho nosso) e por fonte (placa,
+  retrato), com o tempo médio e o maior;
+- faixas promovidas a devolver como hoje, e quantas voltaram a ficar na placa;
+- limites estourados.
+
+**Critério (escrito antes do teste):**
+- **Release h17h, A/B intercalado 3+3**, `VICTORY_LAZY_BACK=1` contra sem ele: fps a 6 mil desenhos
+  **≥ +3%** (o ruído entre médias de 3 runs iguais foi 1,5%). As seis runs terminam pela reprodução.
+- **Par em diagnóstico (h17hd):**
+  - MB buscados por frame (linha de tráfego) **−40%**;
+  - pouso da thread da volta **−30%**;
+  - pedaços comparados por frame **−30%**;
+  - no máximo **30 voltas sob demanda por frame**, nenhuma de caminho nosso e nenhum limite estourado.
+- Teste visual do Matt numa cutscene e no HUD, só se o fps passar.
+
+**Ordem do código:**
+1. O estado por faixa (escritas, avisos, retratos, descanso), em Rust puro com testes, como o `table.rs`.
+2. A proteção por página de 4 KiB e o tratador: um mapa de bits próprio, sem mexer nos blocos de 64 KiB
+   das guardas e da amostragem.
+3. O serviço de volta (fila de cópia, cerca, buffer de leitura de volta).
+4. Os ganchos:
+   - `card_record`: faixa fica na placa, retrato na lista de sincronia, cerca depois dela;
+   - relay: aviso sem pouso e `Flights` mantido;
+   - as verificações do caso 4 e os ganchos de kernel no `victory-hle`.
+5. As linhas do log, depois as builds h17h e h17hd, com o SHA-256 conferido. Sem preparação: nada no
+   tradutor muda.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
@@ -271,3 +374,4 @@ Peça que não bater o seu critério e não pesar no pacote é desligada e vai p
 - Ryujinx "descriptor cache for faster pool invalidation" (#1977): https://bytes.keithhacks.cyou/etc/ryujinx-mirror/commits/commit/c805542b29975b0d9bf3ea324526f62cfe4331bf/Ryujinx.Graphics.Gpu/Image
 - yuzu, Buffer Cache Rewrite: https://yuzu-mirror.github.io/entry/yuzu-bcr
 - yuzu, "buffer_base: Add support for cached CPU writes": https://forge.k3s.fr/mirrors/suyu/commit/9d8ca6cc4a6994e2fd7bf1628fee8615a45d2e45.patch
+- D3D12, uso simultâneo de buffers entre filas e decaimento ao estado comum: https://devblogs.microsoft.com/directx/a-look-inside-d3d12-resource-state-barriers/ e https://learn.microsoft.com/en-us/windows-hardware/drivers/display/enhanced-barriers
