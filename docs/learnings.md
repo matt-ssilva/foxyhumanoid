@@ -105,6 +105,8 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | L3A1–3 | h17f (release) | `VICTORY_CACHE2=3` (nível 3, primeira forma) | 78,9 / 75,8 / 75,4 → **76,7 / 13,0** (a 12k: 103,0) | 9,1–9,6 | **não passou** (critério ≥ +5%): o vigia pegou o jogo lendo **0x989a5f190**, na alocação write-combined de 1.339 MB (title+0x1e1d4db), nas três runs, logo no começo; a alocação voltou a ter devolução e o nível 3 ficou quase desligado |
 | L3B1–3 | h17f (release) | base, intercalada com as A | 74,8 / 74,8 / 74,2 → **74,6 / 13,4** (a 12k: 103,3) | 9,6–9,8 | a régua da tarde (pode diferir da SP1 da noite por estado do PC) |
 | L2A/L2B | h16 (release) + h16d | "nível 2, primeira forma": `VICTORY_STORE_BESIDE=1 VICTORY_GUARD_HOT=50` | A 74,0 / 75,6 / 74,8 → 74,8; "B" 75,4 / 76,1 / 76,3 → 75,9 (a 12k: 102,8 contra 105,6) | — | **inválido**: os dois interruptores já estão na lista padrão do launcher desde 28/11 (upstream, sessão opt1); as oito runs tiveram a mesma configuração. Serve de medida de ruído: configurações iguais, 1,5% de diferença nas médias de 3 (lição 45) |
+| G2A1–2 | h17g (release) | `VICTORY_GUARD_FRAMES=32` (nível 2 de verdade: guardas descansando por frames) | **239,2 / 4,18** e 235,6 / 4,24 (a 12k: 324 / 321 ms) | 9,6 | **reprovado, −68%**: refreshes 124–173 ms por frame contra ~14,5; 40–52 mil proteções poupadas por frame, cada uma uma cópia; só 13–26 dos 111–139 blocos abertos por frame eram reaberturas logo após a guarda (lição 46) |
+| G2B1–2 | h17g (release) | base, intercalada | 75,4 / 13,26 e 76,2 / 13,13 | 9,6 | régua |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -353,4 +355,11 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     acrescentou as cópias write-combined de menos de 1 MB, justamente as que o jogo lê (o vigia pegou
     0x989a5f190). Antes de propor ou medir um interruptor: `grep` dele no `Launcher.cs` e no cabeçalho
     `switches:` do último log. Como a lição 40, mas para o que já está ligado.
+46. **Um bloco de view aberto custa uma cópia por pergunta, não por frame** (G2, 2026-12-04). Deixar
+    abertos por frames os blocos que o jogo reescreve (`VICTORY_GUARD_FRAMES=32`) derrubou o jogo de 13,2
+    para 4,2 fps: a view não tem write watch, então o bloco que descansa conta como escrito a cada
+    pergunta, e um frame faz dezenas de submissões que perguntam pelo mesmo bloco (40–52 mil proteções
+    poupadas por frame, refreshes de 14,5 para 124–173 ms). A guarda que volta a cada frame é o preço de
+    saber, entre duas submissões, se o jogo escreveu. O que se pode cortar é o custo de cada proteção,
+    não a proteção.
 

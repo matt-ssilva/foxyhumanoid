@@ -183,6 +183,14 @@ um par em diagnóstico (h17gd): blocos protegidos de novo por frame e ms trocand
 queda, sem defeito visual novo. O risco conhecido: blocos descansando são copiados a cada refresh que os
 pega; se isso custar mais que a troca de proteções, o refresh sobe e o critério de fps decide.
 
+**Resultado (G2A/G2B, release):** reprovado com folga: 4,2 contra 13,2 fps. O bloco que descansa aberto é
+copiado a cada refresh que o pega, e um frame tem dezenas de submissões que perguntam pelos mesmos
+blocos (40–52 mil proteções poupadas por frame viraram cópias; refreshes de ~14,5 para 124–173 ms). Só
+13–26 dos 111–139 blocos abertos por frame eram reaberturas logo depois da guarda. Lição 46: a guarda
+por frame é o preço de saber se o jogo escreveu entre duas submissões. O caminho para o nível 2 passa a
+ser baratear cada troca de proteção (agrupar blocos vizinhos numa chamada, tirar as views apelidadas
+do caminho), não deixar de proteger.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
