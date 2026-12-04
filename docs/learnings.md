@@ -83,6 +83,8 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | C1 | h6 | `VICTORY_VIEW_CENSUS=1` (contadores; mede, não compara fps) | 92,2 / 10,85 | 8,9 | números da proposta 3 (lição 34) |
 | C2 | h6b | censo por tipo de registro | — | — | views de recurso ~2.100 distintas/minuto; CBV e placed churnam (proposta 3 §5) |
 | V1 | h7 | `VICTORY_VIEW_CACHE=1` (F1a: views de textura guardadas entre gravações) | 87,8 / 11,39 | 8,8 | **não mede o que queria**: o cache acerta (~5.400 usos/frame, 0 velhas) mas as views feitas só caem de ~21,7 mil para ~20 mil por frame: o grosso são views de buffer em memória do jogo (placed), que não cabem em cache; e a run teve 15% das threads de tradução no kernel criando blocos de scratch (ruído do commit, lição 36). Fica desligado |
+| B1 | h8c | base da noite (DLSS Performance, d1 desligada, perfil) | 83,1 / 12,04 | 8,8 | **onde o frame espera** (lição 39): placa ~86% ocupada (~88 ms de trabalho por frame a ~8–13 mil desenhos); thread de envio ~75 ms de preparo por frame + ~25 ms de devolução |
+| B2 | h8c | DLSS desligado (escala do próprio jogo) | 88,4 / 11,31 | 9,0 | a placa trabalha 91,7 contra 88,8 ms: **a GPU não é limitada por pixel**; o custo dela é por desenho, geometria, compute ou passes nossos |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -277,4 +279,17 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     entre o começo da submissão e o draw é o que falta achar; quase todo constant buffer da d1 mora numa cópia
     que shaders escrevem. Para a F1c isto libera o caminho: as views "placed" já leem a cópia ao vivo hoje.
     E o launcher passa a vir com a d1 desligada (ela ainda liga por "Further switches").
+39. **Duas paredes da mesma altura** (B1, B2, 2026-12-03 à noite). A ~8 mil desenhos (95 ms por frame) a placa
+    trabalha ~82–88 ms (86% ocupada) e a thread de envio prepara ~75 ms por frame (write watch 16,8; refreshes
+    18,5, dos quais 7.837 de 8.898 já se sabe que não copiam nada; passos na placa 10–15; cópias na placa
+    6–8; voos 7) e ainda gasta ~25 ms por frame devolvendo à memória do jogo o que os shaders escreveram. A
+    tradução gasta ~470 ms de CPU por frame. Nenhuma mudança que mexa numa parede só pode dar muito fps: a
+    outra segura. É por isso que os ganhos do dia foram nulos ou pequenos. A GPU não é limitada por pixel
+    (B2). A placa fica parada ~15 ms por frame com o jogo sem submeter, o jogo gasta ~1 núcleo num laço de
+    duas instruções, e o pouso só avisa o jogo depois da devolução (`relay_land`): a hipótese é que o jogo
+    espera o nosso pouso. Teste: `VICTORY_TELL_EARLY=1` (h15).
+40. **Conferir os descartes antes de recomendar** (2026-12-03 à noite). Recomendei "a GPU ler a memória do
+    jogo no lugar" como a melhor proposta; ela estava na tabela de descartes (`VICTORY_INPLACE` /
+    `VICTORY_PORT_CONSTANTS`: placa a 97–98%, ~10 fps). A regra 6 do roteiro existe para isso: ler §2 antes
+    de qualquer proposta, não depois.
 
