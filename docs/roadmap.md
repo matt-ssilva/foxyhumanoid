@@ -36,8 +36,12 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 
 1. **Desempenho primeiro.** Bug visual não bloqueia nada até a fase 4, a não ser que derrube o jogo ou
    impeça a medição.
-2. **Uma mudança de comportamento por build, atrás de um interruptor** (`VICTORY_*`). O padrão antigo
-   continua disponível para o A/B na mesma build.
+2. **Uma mudança de comportamento por interruptor, várias por build** (`VICTORY_*`; decisão do Matt,
+   2026-12-04). O paradigma inteiro entra numa build só, cada peça atrás do seu interruptor, e o padrão
+   antigo continua disponível para o A/B na mesma build. A preparação de ~1 h é paga uma vez por mudança
+   no tradutor, não por build: o shader carrega os dois caminhos e a camada escolhe na hora. Teste: tudo
+   ligado contra tudo desligado (3+3); depois desligar uma peça por vez, conforme for preciso, ou ao meio
+   se algo quebrar. Cada peça nova falha alto, com o lugar e o dado, nas builds de diagnóstico.
 3. **Critério de aceite escrito antes do teste** (em `learnings.md`, na linha da build). Se não bater,
    reverte e registra o descarte com o número.
 4. **Comparar só na mesma carga**: bins de chamadas de lista por frame (`scripts/log-bins.py`) ou a
