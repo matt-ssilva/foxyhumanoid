@@ -66,7 +66,7 @@ Atualizado em 2026-12-04 ~07:00, depois da noite de runs B1–B2, C1–C5, T1, S
 
 | Item | Estado | Próximo passo |
 |---|---|---|
-| **1.1** Unificar, testar, verificar | Feito; camadas instaladas: release **h16** (`VICTORY_PRESSURE`, `VICTORY_READBACK_POOL`, `VICTORY_TELL_EARLY`), diagnóstico **h14bd**; launcher com `VICTORY_PRESSURE=1` e `VICTORY_READBACK_POOL=1` por padrão e a d1 desligada | Teste visual do Matt com a pressão ligada (texturas chegando mais tarde?) |
+| **1.1** Unificar, testar, verificar | Feito; camadas instaladas: release **h16** (`VICTORY_PRESSURE`, `VICTORY_READBACK_POOL`, `VICTORY_TELL_EARLY`), diagnóstico **h16d**; launcher com `VICTORY_PRESSURE=1` e `VICTORY_READBACK_POOL=1` por padrão e a d1 desligada | Teste visual do Matt com a pressão ligada (texturas chegando mais tarde?) |
 | **1.2** Estado da arte no disclaimer | Feito | Atualizar a cada marco |
 | **1.3** Launcher com nome e versão | Feito | — |
 | **2.1** Gaps | v1 + §0; **corrigido hoje**: a CPU está saturada no total (lição 21); escrita direta na VRAM existe no Windows 10 pelo NVAPI (lição 16), mas o ReBAR não vale para o exe (lição 31) | Proposta 3 (`proposta-3-indirecao.md`) |
