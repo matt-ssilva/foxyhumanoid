@@ -1808,6 +1808,8 @@ pub fn title_memory_allocated(at: usize, len: usize) {
 /// was filled with nobody telling ([`title_memory_allocated`],
 /// [`title_memory_remapped`]), which no title we know does.
 pub(crate) fn look_at_holes() {
+    // (Once a frame too: the census of reads, `VICTORY_CACHE2_READS`.)
+    sample_reads_tick();
     const PARTS: usize = 100;
     if !known_holes() {
         return;
@@ -2267,6 +2269,7 @@ impl std::hash::Hasher for PageHash {
 /// What shaders wrote is about to go into title memory at `[at, at + len)`.
 pub(crate) fn landing(at: usize, len: usize) {
     crate::cache2::landed(at, len);
+    pick_for_reads(at, len);
     {
         let frame = crate::frame::current();
         let (first, last) = (at / KERNEL_PAGE, (at + len.max(1) - 1) / KERNEL_PAGE);
@@ -2926,6 +2929,7 @@ fn unguard(g: &mut Guards, blocks: &[usize]) {
 /// The runtime calls it (as `kernel_will_write`) before the title's kernel
 /// reads into its own memory.
 pub fn writing(at: usize, len: usize) {
+    give_back_range(at, len);
     // The length is the title's (`fread`'s size times count, saturated).
     let last = at.saturating_add(len).div_ceil(BLOCK);
     if !light() || PROTECTED.any(at / BLOCK, last) {
@@ -2962,6 +2966,7 @@ pub struct KernelWrite(usize, usize);
 /// short, which the title takes for what the file holds.
 pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
     crate::cache2::streamed(at, len);
+    give_back_range(at, len);
     // The kernel's write does not fault into the handler.
     materialize(at, len);
     let (first, last) = (at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
@@ -3376,6 +3381,7 @@ pub fn title_memory_unmapping(at: usize, len: usize) {
 pub fn title_memory_freed(at: usize, len: usize) {
     crate::shadow::write_combined_freed(at, len);
     crate::cache2::title_freed(at, len);
+    forget_unreadable(at, len);
     let mut g = guards();
     let first = at / BLOCK;
     let noted = [g.protected.range(first..).next(), g.absent.range(first..).next(), g.foreign.range(first..).next().copied()];
@@ -3570,6 +3576,263 @@ pub fn title_memory_made_real(at: usize, len: usize) {
     open(&mut g, at, at.saturating_add(len));
 }
 
+// The new copy cache's census of reads (`VICTORY_CACHE2_READS`).
+
+/// `VICTORY_CACHE2_READS=n` (with the census, `VICTORY_CACHE2=1` or more):
+/// about one block in `n` of those shaders' bytes land in is made unreadable
+/// for a few frames ([`SAMPLE_FRAMES`]), and an access that faults there is
+/// let through at once; a read of the title's is counted
+/// (`crate::cache2::read`). It says how much of what goes back to title
+/// memory the title reads, which decides level 3 (`docs/h17-cpu.md`).
+/// Unset or 0: off. A diagnostic, and not without risk: the kernel does not
+/// fault into our handler, so a system call that reads such a block for the
+/// title (a file written straight from it) fails while it is unreadable
+/// (the runtime opens it first where it knows: [`kernel_will_read`]). Only
+/// private read-write memory is taken: no view, no guarded block, nothing
+/// write-combined; at most [`SAMPLE_MOST`] blocks at a time; never with
+/// `VICTORY_SAFE_COPY=0`. A read is the title's if the faulting code is not in
+/// our image and not one of our fault-taking copies: a system library's copy
+/// done for us would count as the title's (so the count errs high).
+pub(crate) fn read_samples() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let n = std::env::var("VICTORY_CACHE2_READS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        // (Our own copies must fault into the handler to find a block given
+        // back: the kernel's would fail there, `crate::safecopy`.)
+        if crate::cache2::census_on() && crate::safecopy::on() { n } else { 0 }
+    })
+}
+
+/// Frames a block stays unreadable, unless an access gives it back first.
+const SAMPLE_FRAMES: u64 = 4;
+/// Blocks unreadable at a time, at most.
+const SAMPLE_MOST: usize = 64;
+
+/// Blocks we made unreadable, a bit each (set before the protection,
+/// cleared after it is given back).
+static UNREADABLE: Bits = Bits::new();
+/// Of those, the frame each was made so.
+static UNREADABLE_SINCE: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new());
+/// Blocks shaders' bytes landed in, picked to be made unreadable at the next
+/// look ([`sample_reads_tick`]), once the bytes are in.
+static TO_SAMPLE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// Since the start: reads of the title's that faulted in such a block, ours,
+/// writes (anyone's), blocks made unreadable, given back by time.
+pub(crate) static READ_SAMPLE: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// Shaders' bytes are about to land in `[at, at + len)`: some of its blocks
+/// are picked.
+fn pick_for_reads(at: usize, len: usize) {
+    let n = read_samples();
+    if n == 0 || len == 0 {
+        return;
+    }
+    let (first, last) = (at / BLOCK, (at + len - 1) / BLOCK);
+    let mut picked = TO_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+    for block in first..=last {
+        // (Mixed, so that strides of the title's own layout do not pick the
+        // same kind of block every time.)
+        if ((block as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40).is_multiple_of(n as u64)
+            && picked.len() < 4 * SAMPLE_MOST
+            && !picked.contains(&block)
+        {
+            picked.push(block);
+        }
+    }
+}
+
+/// Once a frame: blocks unreadable for [`SAMPLE_FRAMES`] are given back, and
+/// those picked since made unreadable.
+fn sample_reads_tick() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if read_samples() == 0 {
+        return;
+    }
+    let frame = crate::frame::current();
+    let old: Vec<usize> = UNREADABLE_SINCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|&(_, &since)| frame >= since + SAMPLE_FRAMES)
+        .map(|(&block, _)| block)
+        .collect();
+    for block in old {
+        if give_back(block) {
+            READ_SAMPLE[4].fetch_add(1, Relaxed);
+        }
+    }
+    let picked = std::mem::take(&mut *TO_SAMPLE.lock().unwrap_or_else(|e| e.into_inner()));
+    for block in picked {
+        if UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner()).len() >= SAMPLE_MOST {
+            break;
+        }
+        if UNREADABLE.any(block, block + 1)
+            || PROTECTED.any(block, block + 1)
+            || ALIASED.any(block, block + 1)
+            || crate::shadow::is_write_combined((block * BLOCK) as u64, BLOCK as u64)
+        {
+            continue;
+        }
+        if make_unreadable(block, frame) {
+            READ_SAMPLE[3].fetch_add(1, Relaxed);
+        }
+    }
+}
+
+/// Makes block `block` unreadable, if it is all private committed
+/// read-write memory. Whether it was made so.
+fn make_unreadable(block: usize, frame: u64) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_NOACCESS, PAGE_READWRITE, VirtualProtect, VirtualQuery,
+    };
+    let at = block * BLOCK;
+    // SAFETY: plain data filled in by the query.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid out pointer of the right size.
+    let n = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+    if n == 0
+        || info.State != MEM_COMMIT
+        || info.Type != MEM_PRIVATE
+        || info.Protect != PAGE_READWRITE
+        || (info.BaseAddress as usize).saturating_add(info.RegionSize) < at + BLOCK
+    {
+        return false;
+    }
+    let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    // The bit before the protection: who faults in between finds it.
+    UNREADABLE.set(block);
+    since.insert(block, frame);
+    let mut old = 0;
+    // SAFETY: private read-write memory of the title's, given back by
+    // `give_back` (an access, our writes, time) or forgotten when freed.
+    let made = unsafe { VirtualProtect(at as *const _, BLOCK, PAGE_NOACCESS, &mut old) } != 0;
+    if made && old == PAGE_READWRITE {
+        return true;
+    }
+    if made {
+        // Not what was there a moment ago: as it was.
+        // SAFETY: as above.
+        unsafe { VirtualProtect(at as *const _, BLOCK, old, &mut old) };
+    }
+    since.remove(&block);
+    UNREADABLE.clear(block);
+    false
+}
+
+/// Gives block `block` its read access back. Whether we had made it
+/// unreadable and this call gave it back.
+fn give_back(block: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{PAGE_NOACCESS, PAGE_READWRITE, VirtualProtect};
+    let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    if since.remove(&block).is_none() {
+        return false;
+    }
+    let mut old = 0;
+    // SAFETY: a block we made unreadable, still the title's (a freed one is
+    // forgotten first, [`forget_unreadable`]).
+    unsafe {
+        if VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) != 0 && old != PAGE_NOACCESS {
+            // Changed by someone else since: theirs stands.
+            VirtualProtect((block * BLOCK) as *const _, BLOCK, old, &mut old);
+        }
+    }
+    UNREADABLE.clear(block);
+    true
+}
+
+/// Gives back the blocks of `[at, at + len)` we made unreadable (before our
+/// own or the kernel's access to them).
+fn give_back_range(at: usize, len: usize) {
+    if read_samples() == 0 || len == 0 {
+        return;
+    }
+    let (first, last) = (at / BLOCK, at.saturating_add(len).div_ceil(BLOCK));
+    if !UNREADABLE.any(first, last) {
+        return;
+    }
+    let blocks: Vec<usize> =
+        UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner()).range(first..last).map(|(&b, _)| b).collect();
+    for block in blocks {
+        give_back(block);
+    }
+}
+
+/// The title let go of `[at, at + len)`: what we made unreadable there is
+/// forgotten, its protection left alone (the memory is no longer the
+/// title's to give back).
+fn forget_unreadable(at: usize, len: usize) {
+    if read_samples() == 0 {
+        return;
+    }
+    let first = at / BLOCK;
+    let last = if len == 0 { usize::MAX } else { at.saturating_add(len).div_ceil(BLOCK) };
+    let mut since = UNREADABLE_SINCE.lock().unwrap_or_else(|e| e.into_inner());
+    let gone: Vec<usize> = since.range(first..last).map(|(&b, _)| b).filter(|&b| len != 0 || b == first).collect();
+    for block in gone {
+        since.remove(&block);
+        UNREADABLE.clear(block);
+    }
+}
+
+/// The runtime is about to have the kernel read title memory
+/// `[at, at + len)` for the title (a save written from it): what the census
+/// of reads made unreadable there is given back first.
+pub fn kernel_will_read(at: usize, len: usize) {
+    give_back_range(at, len);
+}
+
+/// An access faulted at `at`, in a block we made unreadable (`read`: a read;
+/// `title`: of the title's code, not ours). Given back, and counted; whether
+/// the access can be made again now.
+fn unreadable_fault(at: usize, read: bool, title: bool) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let block = at / BLOCK;
+    if !give_back(block) {
+        // Another thread is giving it back: once its bit is clear.
+        let began = std::time::Instant::now();
+        while UNREADABLE.any(block, block + 1) {
+            if began.elapsed().as_micros() > 2_000 {
+                return false;
+            }
+            std::thread::yield_now();
+        }
+        return true;
+    }
+    match (read, title) {
+        (true, true) => {
+            READ_SAMPLE[0].fetch_add(1, Relaxed);
+            crate::cache2::read(at);
+        }
+        (true, false) => {
+            READ_SAMPLE[1].fetch_add(1, Relaxed);
+        }
+        (false, _) => {
+            READ_SAMPLE[2].fetch_add(1, Relaxed);
+        }
+    }
+    true
+}
+
+/// Whether `code` lies in our own image (the layer's), not the title's or a
+/// system library's.
+fn in_layer(code: usize) -> bool {
+    unsafe extern "C" {
+        static __ImageBase: u8;
+    }
+    static RANGE: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    let &(base, end) = RANGE.get_or_init(|| {
+        // SAFETY: the linker's symbol at our image's start, whose headers are
+        // there: the DOS header's offset of the PE header, and that header's
+        // size of the image.
+        unsafe {
+            let base = std::ptr::addr_of!(__ImageBase) as usize;
+            let pe = base + ((base + 0x3c) as *const u32).read_unaligned() as usize;
+            (base, base + ((pe + 0x50) as *const u32).read_unaligned() as usize)
+        }
+    });
+    (base..end).contains(&code)
+}
+
 /// Registers the handler that takes writes to guarded blocks, once, ahead
 /// of the crash reporter's.
 pub(crate) fn install() {
@@ -3606,6 +3869,18 @@ pub(crate) fn install() {
             }
         {
             return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        // A block the census of reads made unreadable: given back, whoever
+        // touched it (`VICTORY_CACHE2_READS`).
+        if r.ExceptionCode == EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+            && r.NumberParameters >= 2
+            && r.ExceptionInformation[0] != 8
+            && UNREADABLE.any(r.ExceptionInformation[1] / BLOCK, r.ExceptionInformation[1] / BLOCK + 1)
+        {
+            let title = ours.is_none() && !in_layer(r.ExceptionAddress as usize);
+            if unreadable_fault(r.ExceptionInformation[1], r.ExceptionInformation[0] == READ, title) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
         }
         if r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
             || r.NumberParameters < 2

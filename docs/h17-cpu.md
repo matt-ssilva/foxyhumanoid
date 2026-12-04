@@ -41,6 +41,38 @@ Só a peça 5(a) muda o tradutor, então a h17 pede uma preparação de ~1 h, um
 Fora da h17: F2 (amostradores por índice, muda o tradutor, ganho −5 a −10% [I]) espera o censo dos
 amostradores distintos.
 
+## 1b. Nível 1 como foi escrito (2026-12-04)
+
+- **Tabela** (`cache2/table.rs`, Rust puro, testes em `scripts/cache2-table-test.sh`): um estado por bloco de
+  64 KiB, só atômicos, peças de 256 MiB feitas no primeiro uso. Por janela (o intervalo das linhas de
+  relatório): frames com escrita do jogo, frames com pouso, bytes do jogo (partes de 4 KiB), pousados,
+  vindos por stream, lidos pelos refreshes, leituras do jogo depois da GPU.
+- **De onde vêm as notas** (`cache2/mod.rs`): as respostas do write watch e das guardas no diário
+  (`watch.rs`; as partes que nós mesmos pousamos desde a última resposta são descontadas, então só sobra a
+  escrita do jogo); `landing`, `landed_beside` e `wrote` (o que a GPU escreveu, e as nossas cópias para as
+  cópias de buffer do jogo); `kernel_will_write`, `kernel_writing` e `title_memory_written` (stream);
+  `Shadow::take`, a cópia inteira de memória sem vigia e `merge_page_under_writes` (leitura dos refreshes);
+  `XMemVirtualAlloc` no `victory-hle` (cada alocação com proteção, tipo, se é reserva para páginas físicas e
+  o ponto do exe do jogo que chamou, achado na pilha).
+- **Classes por bloco e janela:** só-GPU; GPU e depois lida pelo jogo; GPU e jogo; jogo na maioria dos
+  frames; jogo de vez em quando; só stream; copiado sem escrita achada.
+- **Relatório:** uma linha por intervalo com MB por frame de cada classe, e duas linhas com as alocações
+  que mais pesam no que os níveis 2 e 3 mudariam (o pousado em blocos que o jogo nunca tocou; o lido pelos
+  refreshes em blocos que o jogo escreve).
+- **Amostragem de leitura** (`VICTORY_CACHE2_READS=n`, desligada por padrão): cerca de 1 em `n` blocos em
+  que a GPU pousou fica sem acesso por até 4 frames (no máximo 64 de cada vez; só memória privada de
+  leitura e escrita, nunca view, bloco guardado ou memória write-combined; nunca com
+  `VICTORY_SAFE_COPY=0`). Qualquer acesso que falha ali devolve o bloco na hora; a leitura do jogo é
+  contada. É o número que decide o nível 3.
+
+**Risco que o estudo de hoje expôs, e que vale para o nível 3 inteiro:** o kernel não cai no nosso
+tratador de falhas. Uma chamada de sistema que lê memória do jogo sem acesso (um arquivo escrito direto
+dela, um envio de rede) falha em vez de gerar falha de página. O Ryujinx e o yuzu não têm esse problema
+porque emulam as chamadas de sistema; nós repassamos muitas direto ao Windows. Hoje o caminho de save
+(`xgamesave`) chama `kernel_will_read` antes de escrever; rede e as chamadas repassadas direto não. Antes do
+nível 3: levantar as chamadas que recebem buffers do jogo para ler (ou restringir o nível 3 às classes que o
+jogo nunca entrega ao kernel) e medir com a amostragem ligada.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |

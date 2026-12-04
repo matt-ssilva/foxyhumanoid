@@ -285,6 +285,9 @@ fn commit(
     std::fs::create_dir_all(&staged)?;
     let write = |path: PathBuf, data: &[u8]| -> std::io::Result<()> {
         let mut file = std::fs::File::create(path)?;
+        // The kernel reads the title's bytes: none of them unreadable for
+        // the new copy cache's census of reads.
+        victory_gpu::kernel_will_read(data.as_ptr() as usize, data.len());
         file.write_all(data)?;
         file.sync_all()
     };
