@@ -3870,11 +3870,17 @@ impl Shadow {
         // (`VICTORY_WC_NO_BACK`, and always for `VICTORY_WC_BAR`'s copies,
         // which the CPU would read through the bus): what shaders write stays
         // on the card.
-        if (self.card.is_some() && wc_no_back() && self.len >= wc_no_back_min() || self.mapped && !self.window)
+        // Level 3 of the new copy cache (`VICTORY_CACHE2=3`): the same where
+        // the title was never seen reading what shaders wrote in the
+        // allocation, which the watch keeps sampling (`crate::cache2::lazy_back`).
+        let lazy = || self.card.is_some() && crate::cache2::lazy_back(self.start as usize, self.len as usize);
+        if (self.card.is_some() && wc_no_back() && self.len >= wc_no_back_min() || self.mapped && !self.window || lazy())
             && self.write_combined()
         {
             self.written.store(true, Ordering::Relaxed);
-            WC_LEFT.fetch_add(len.min(self.left(address)), Ordering::Relaxed);
+            let left = len.min(self.left(address));
+            WC_LEFT.fetch_add(left, Ordering::Relaxed);
+            crate::watch::watch_lazy(address as usize, left as usize);
             return;
         }
         self.written.store(true, Ordering::Relaxed);

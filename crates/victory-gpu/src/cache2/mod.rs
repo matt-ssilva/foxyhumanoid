@@ -82,9 +82,43 @@ pub(crate) fn taken(at: usize, len: usize) {
 /// (where reads are sampled).
 #[allow(dead_code)]
 pub(crate) fn read(at: usize) {
-    if census_on() {
-        TABLE.note_read(at / table::BLOCK);
+    if !census_on() {
+        return;
     }
+    TABLE.note_read(at / table::BLOCK);
+    if level() >= 3 && ALLOCS.write().unwrap_or_else(|e| e.into_inner()).mark_read(at) {
+        let allocs = ALLOCS.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(a) = allocs.find(at) {
+            tracing::warn!(
+                at = format_args!("{at:#x}"),
+                alloc = format_args!("{:#x}", a.at),
+                site = a.site.map_or_else(|| "?".to_string(), |s| format!("title+{s:#x}")),
+                "new copy cache level 3: the title read what shaders wrote in this allocation: \
+                 what they write there goes back again"
+            );
+        }
+    }
+}
+
+/// Level 3 (`VICTORY_CACHE2=3` or more): whether what shaders write into the
+/// copy of `[start, start + len)` (write-combined memory, the caller has
+/// checked) may stay on the card, not fetched back into title memory: the
+/// allocation that holds it is known, is no reservation of views (whose
+/// reads the watch cannot sample: `VICTORY_CACHE2_LAZY_VIEWS=1` takes them
+/// too) and the title was never seen reading what shaders wrote in it. The
+/// watch samples it meanwhile (`crate::watch::watch_lazy`).
+pub(crate) fn lazy_back(start: usize, len: usize) -> bool {
+    static VIEWS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if level() < 3 || len == 0 {
+        return false;
+    }
+    let views = *VIEWS.get_or_init(|| {
+        std::env::var_os("VICTORY_CACHE2_LAZY_VIEWS").is_some_and(|v| v == "1")
+    });
+    let allocs = ALLOCS.read().unwrap_or_else(|e| e.into_inner());
+    allocs.find(start).is_some_and(|a| {
+        !a.read && (views || !a.placeholder) && start.saturating_add(len) <= a.at.saturating_add(a.len)
+    })
 }
 
 /// Block `at` was made unreadable to sample the title's reads.
@@ -116,6 +150,7 @@ pub fn title_allocated(
         kind,
         placeholder,
         site,
+        read: false,
     };
     ALLOCS
         .write()

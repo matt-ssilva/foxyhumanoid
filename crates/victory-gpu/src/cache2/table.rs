@@ -351,6 +351,9 @@ pub(crate) struct Alloc {
     /// Where in the title's main image the call was made from (an offset;
     /// the same in every run), if found.
     pub(crate) site: Option<usize>,
+    /// The title was seen reading what shaders wrote in it (level 3: what
+    /// shaders write there goes back again).
+    pub(crate) read: bool,
 }
 
 /// The title's allocations by start; inside one already known, a call (a
@@ -394,6 +397,19 @@ impl Allocs {
             .next_back()
             .map(|(_, a)| a)
             .filter(|a| at < a.at.saturating_add(a.len))
+    }
+
+    /// Notes that the title read what shaders wrote at `at`; whether that is
+    /// news for its allocation.
+    pub(crate) fn mark_read(&mut self, at: usize) -> bool {
+        let Some((_, alloc)) = self.0.range_mut(..=at).next_back() else {
+            return false;
+        };
+        if at >= alloc.at.saturating_add(alloc.len) || alloc.read {
+            return false;
+        }
+        alloc.read = true;
+        true
     }
 
     pub(crate) fn get(&self, at: usize) -> Option<&Alloc> {
@@ -514,6 +530,7 @@ mod tests {
             kind: 0x2000,
             placeholder: false,
             site: Some(0x1234),
+            read: false,
         };
         allocs.insert(a);
         // A commit inside it adds nothing.
@@ -534,6 +551,10 @@ mod tests {
             c.by_owner.get(&(0, Class::GpuOnly)).map(|s| s.blocks),
             Some(1)
         );
+        assert!(allocs.mark_read(2 * BLOCK + 5));
+        assert!(!allocs.mark_read(2 * BLOCK + 9));
+        assert!(allocs.find(BLOCK).is_some_and(|a| a.read));
+        assert!(!allocs.mark_read(9 * BLOCK));
         allocs.remove(BLOCK, 0);
         assert!(allocs.find(3 * BLOCK).is_none());
     }

@@ -3596,7 +3596,9 @@ pub fn title_memory_made_real(at: usize, len: usize) {
 pub(crate) fn read_samples() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        let n = std::env::var("VICTORY_CACHE2_READS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        // (Level 3 watches what it leaves on the card: one in 32 unless asked.)
+        let fallback = if crate::cache2::level() >= 3 { 32 } else { 0 };
+        let n = std::env::var("VICTORY_CACHE2_READS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(fallback);
         // (Our own copies must fault into the handler to find a block given
         // back: the kernel's would fail there, `crate::safecopy`.)
         if crate::cache2::census_on() && crate::safecopy::on() { n } else { 0 }
@@ -3610,7 +3612,10 @@ pub(crate) fn read_samples() -> usize {
 /// cutscenes go dark for small results read back (exposure). Off by default.
 fn read_samples_wc() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| read_samples() != 0 && std::env::var_os("VICTORY_CACHE2_READS_WC").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| {
+        read_samples() != 0
+            && (crate::cache2::level() >= 3 || std::env::var_os("VICTORY_CACHE2_READS_WC").is_some_and(|v| v == "1"))
+    })
 }
 
 /// Frames a block stays unreadable, unless an access gives it back first.
@@ -3661,6 +3666,30 @@ fn pick_for_reads(at: usize, len: usize) {
             && picked.len() < 4 * SAMPLE_MOST
             && !picked.contains(&block)
         {
+            picked.push(block);
+        }
+    }
+}
+
+/// Level 3 left what shaders write in `[at, at + len)` on the card
+/// (`crate::cache2::lazy_back`): a block or two of it are picked, in turn, to
+/// see whether the title reads there (then its allocation goes back to
+/// having it fetched: `crate::cache2::read`).
+pub(crate) fn watch_lazy(at: usize, len: usize) {
+    static TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if read_samples() == 0 || len == 0 {
+        return;
+    }
+    let (first, last) = (at / BLOCK, (at + len - 1) / BLOCK);
+    let span = last - first + 1;
+    let mut picked = TO_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..span.min(2) {
+        if picked.len() >= 4 * SAMPLE_MOST {
+            break;
+        }
+        let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let block = first + (turn.wrapping_mul(0x9e37_79b9) % span);
+        if !picked.contains(&block) {
             picked.push(block);
         }
     }

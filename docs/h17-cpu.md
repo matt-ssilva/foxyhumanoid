@@ -109,6 +109,22 @@ Onde o que a GPU escreve e o jogo nunca toca cai (sítios estáveis entre runs; 
 - Os números são de build de diagnóstico com perfil, e a amostragem de leitura custa caro (CC5 a 9,8
   fps): ela fica só no diagnóstico.
 
+## 1d. Nível 3, primeira forma (h17f, 2026-12-04)
+
+`VICTORY_CACHE2=3`: o que os shaders escrevem nas cópias de memória write-combined fica na placa (o
+caminho do upstream, `VICTORY_WC_NO_BACK`: sem snapshot, sem comparação na placa, sem busca e sem mescla),
+mas só nas alocações que o vigia consegue amostrar (nenhuma reserva de views; `VICTORY_CACHE2_LAZY_VIEWS=1`
+inclui) e onde o jogo nunca foi visto lendo. O vigia é a amostragem de leitura (1 em 32 por padrão,
+`VICTORY_CACHE2_READS` muda), alimentada pelos próprios intervalos deixados na placa: se o jogo for visto
+lendo um bloco de uma alocação, ela volta a ter a devolução normal na hora (linha `warn` no log). Pior
+caso: alguns frames de dado velho até o vigia ver. Ainda não é a devolução sob demanda (buscar na placa
+na falha), que exige pedir uma cópia à GPU de dentro do tratador sem travar contra a nossa própria
+submissão: fica para a segunda forma.
+
+**Critério (escrito antes do teste):** release, A/B intercalado 3+3 com `VICTORY_CACHE2=3` contra sem
+ele, mesma carga: fps a 6 mil desenhos **≥ +5%**; nenhuma alocação reativada na carga "parado" (se houver,
+anotar qual); teste visual do Matt numa cutscene sem tela escura nem piscando.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
