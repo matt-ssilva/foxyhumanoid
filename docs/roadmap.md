@@ -61,12 +61,12 @@ ao mesmo tempo** (contas em [`gaps.md`](gaps.md) §1). Marcos intermediários: *
 
 ## 3. Painel
 
-Atualizado em 2026-12-03 ~18:00, depois da bisseção do travamento da d1 (runs D1–D9, P1, MA1, MC1–MC2, MD1–MD4,
-MV1, MW1, MS1–MS6; `learnings.md` lições 35–38, `proposta-3-indirecao.md` §8b).
+Atualizado em 2026-12-04 ~07:00, depois da noite de runs B1–B2, C1–C5, T1, SA1, SB1, SP1, G1–G2, L1
+(`learnings.md` lições 39–43). **Ganho da noite: ~+7% de fps (pressão de memória forçada, padrão no launcher).**
 
 | Item | Estado | Próximo passo |
 |---|---|---|
-| **1.1** Unificar, testar, verificar | Feito; camadas instaladas: release **h8c**, diagnóstico **h14bd** (só interruptores de teste a mais, todos desligados por padrão); launcher com a d1 **desligada** por padrão | — |
+| **1.1** Unificar, testar, verificar | Feito; camadas instaladas: release **h16** (`VICTORY_PRESSURE`, `VICTORY_READBACK_POOL`, `VICTORY_TELL_EARLY`), diagnóstico **h14bd**; launcher com `VICTORY_PRESSURE=1` e `VICTORY_READBACK_POOL=1` por padrão e a d1 desligada | Teste visual do Matt com a pressão ligada (texturas chegando mais tarde?) |
 | **1.2** Estado da arte no disclaimer | Feito | Atualizar a cada marco |
 | **1.3** Launcher com nome e versão | Feito | — |
 | **2.1** Gaps | v1 + §0; **corrigido hoje**: a CPU está saturada no total (lição 21); escrita direta na VRAM existe no Windows 10 pelo NVAPI (lição 16), mas o ReBAR não vale para o exe (lição 31) | Proposta 3 (`proposta-3-indirecao.md`) |
@@ -76,9 +76,9 @@ MV1, MW1, MS1–MS6; `learnings.md` lições 35–38, `proposta-3-indirecao.md` 
 | **Travamento da d1** | Não resolvido: travou em 10 de 15 runs com a d1; 7 hipóteses descartadas; a causa está nos bytes lidos ao vivo da cópia, não no caminho (lição 38) | d1 desligada; religar só achando o que muda a cópia na placa durante a submissão |
 | **Proposta 4** (VRAM pelo NVAPI) | Código na h5 (`VICTORY_CVV`); tabelas na VRAM pioram (S2), scratch neutro (S3) | Parada até o Matt dizer o que o "Resizable BAR" do painel da NVIDIA mostra |
 | **Proposta 5** (fila de compute) | Obstáculo contornável pelos layouts das barreiras modernas | Depois da F1c |
-| **3.1** Medição basal | Feita; régua do dia: `bench.py` linha `fit` (fps a 6 mil desenhos): **12,60** na h5 (DLSS Performance, d1 desligada) | — |
+| **3.1** Medição basal | Régua nova (h16, release, DLSS Performance, linha `fit`): base sem pressão **86,2 ms / 11,60 fps** a 6 mil desenhos (três builds deram 86,0–86,3); com `VICTORY_PRESSURE=1` **80,4 / 12,44** (a 12 mil: 106,8 contra 121,7 ms). Ruído entre runs ±5% quando a pressão varia: A/B com 3+3 runs | — |
 | **3.3** Fluxo automatizado | Funcionando (S1–S4, D1, C1, C2 hoje); `scripts/setini.py` no PC escreve o ini de cada run | Agente Haiku só quando houver build para medir em série |
-| **3.5** Aviso a cada +2 fps | Último: DLSS Performance (configuração) | — |
+| **3.5** Aviso a cada +2 fps | +0,8 fps a 6 mil desenhos e +1,2 fps a 12 mil (pressão): abaixo do aviso, mas pede o teste visual | — |
 | **4.x** | Bloqueado até 30 fps | — |
 
 ### Decisões do Matt (2026-12-03)

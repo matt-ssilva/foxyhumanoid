@@ -94,6 +94,9 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | SB1 | h16 | `VICTORY_TELL_EARLY=2 VICTORY_PRESSURE=1 VICTORY_READBACK_POOL=1` | 80,2 / 12,47 (a 12k: 116,1 ms) | — | kernel (`win32u`) nas threads de tradução 13,8% → 1,5%; buffers de leitura 20,8 reaproveitados contra 2,1 criados por frame |
 | SA1 | h16 | base | 86,2 / 11,60 (a 12k: 121,7 ms) | — | — |
 | SP1 | h16 | só `VICTORY_PRESSURE=1` | **80,4 / 12,44** (a 12k: **106,8 ms, 9,36 fps**) | — | **a pressão sozinha dá o ganho** (lição 42) |
+| G1 | h14bd (diag) | `VICTORY_GPU_TIMING=1` + DRED light | — | — | não mede: o tempo por comando precisa das notas do DRED completo (`dred_on()` é falso com `light`) |
+| G2 | h14bd (diag) | `VICTORY_GPU_TIMING=1 VICTORY_D3D12_DRED=1`: **mapa da GPU por comando** | — | — | comandos do jogo somam ~55 ms por frame (a ~5 mil desenhos): execuções indiretas 36 ms em ~4.800, dispatches 12,5 ms em ~1.150, malhas 2,9, desenhos 1,6, cópias de alias 1,5. Cauda longa (1.197 tipos). Os maiores: `CS_Gather_Classified` (776d835da5ffa646) 4,45 ms, `CS_ProjDecalReduceClassification_Scalarized` (1f1fbd86759b3da2) 4,13 ms, `PS_CompositeIndirectDrawBlend` (e732…/456f02b52910aabc) 2,2 ms, `CS_RayMiss` (06bb6e728c7c99bf) 1,35 ms. O resto do trabalho da placa (~25–30 ms) são passes nossos (~650 hashes e ~400 comparações por frame) e as filas |
+| L1 | h16 | padrão novo + `VICTORY_LEAVE_OUT` com as duas classificações de decal (8,6 ms de GPU) | 79,7 / 12,55 (a 12k: 109,5 ms) | — | **sem ganho** contra a SP1 (80,4 / 106,8): cortar GPU não paga enquanto a CPU segura o frame (lição 43) |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -318,4 +321,9 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     pools ociosos menores, a biblioteca de pipelines salva menos vezes; qual dessas partes rende ainda não
     foi separado. Vira padrão no launcher com `VICTORY_READBACK_POOL=1`; falta o teste visual do Matt (a
     pré-carga de texturas limitada pode deixar textura chegar mais tarde).
+43. **Depois da pressão, quem segura o frame é a CPU** (L1, 2026-12-04 madrugada). Tirar ~8,6 ms de GPU por
+    frame (as duas classificações de decal, pelo `VICTORY_LEAVE_OUT`) não mudou o fps (79,7 contra 80,4 ms a 6
+    mil desenhos). A placa segue ~88% ocupada porque espera a thread de envio entre submissões, não porque o
+    trabalho dela seja o caminho crítico. Próximo alvo: a thread de envio (~60–75 ms por frame de preparo) e a
+    tradução; cortes de GPU só depois. Ressalva: não confirmei no log que os dois pipelines saíram de fato.
 
