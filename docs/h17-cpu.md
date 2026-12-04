@@ -125,6 +125,26 @@ submissão: fica para a segunda forma.
 ele, mesma carga: fps a 6 mil desenhos **≥ +5%**; nenhuma alocação reativada na carga "parado" (se houver,
 anotar qual); teste visual do Matt numa cutscene sem tela escura nem piscando.
 
+**Resultado (L3A/L3B, release, 3+3):** 76,7 contra 74,6 ms a 6 mil desenhos: não passou. O vigia viu o
+jogo ler 0x989a5f190 na write-combined de 1.339 MB nas três runs, a alocação voltou a ter devolução e
+quase nada ficou na placa. A forma por alocação é grossa demais: um buffer lido desliga 1,3 GB. A
+segunda forma precisa decidir por cópia (o intervalo de um buffer), não por alocação, e ainda assim
+deixar na placa só o que o vigia nunca viu lido.
+
+## 1e. Nível 2, primeira forma (2026-12-04)
+
+O log da CC1 mostrou que o custo do inventário está nas guardas das views, não nas perguntas ao write
+watch: por frame, ~400 blocos protegidos de novo e **20–54 ms trocando proteções** (todas as threads),
+contra 11–13 ms de perguntas. A primeira forma junta dois interruptores que já existem e nunca foram
+medidos neste PC: `VICTORY_GUARD_HOT=50` (o bloco escrito de novo e de novo descansa aberto 50 ms) e
+`VICTORY_STORE_BESIDE=1` (a escrita do jogo num bloco guardado é feita pela outra view, sem abrir o
+bloco). No upstream os dois juntos cortaram a espera pelas guardas de 8,7 para 2,5 ms e as proteções de
+14,3 para 8,7 ms.
+
+**Critério (escrito antes do teste):** release h16, A/B intercalado 3+3: fps a 6 mil desenhos **≥ +3%**;
+mais um par em diagnóstico (h16d): ms trocando proteções por frame **−50%**; sem queda e sem defeito
+visual novo.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |

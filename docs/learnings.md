@@ -102,6 +102,8 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | CC3 | h17bd | CC2, blocos tocados por nós ficam sem acesso de novo | — | — | só uma alocação amostrável (privada, não write-combined, title+0x1e1d186): o jogo leu 69 de 841 |
 | CC4 | h17cd | `VICTORY_CACHE2_READS=8 VICTORY_CACHE2_READS_WC=1` | — | — | **caiu** (0xC0000005 aos 2:55): leitura do jogo num bloco que outra thread acabara de devolver; o tratador deixou passar (corrigido na h17ed, lição 44) |
 | CC5 | h17ed | igual à CC4 | 102 / 9,8 (diag; a amostragem custa) | — | sem queda, 13 acessos refeitos. **Na alocação write-combined de 1.339 MB (title+0x1e1d4db) o jogo leu 0 de 13.321 amostras**; na privada de 1.218 MB (title+0x1e1d186), 107 de 776 |
+| L3A1–3 | h17f (release) | `VICTORY_CACHE2=3` (nível 3, primeira forma) | 78,9 / 75,8 / 75,4 → **76,7 / 13,0** (a 12k: 103,0) | 9,1–9,6 | **não passou** (critério ≥ +5%): o vigia pegou o jogo lendo **0x989a5f190**, na alocação write-combined de 1.339 MB (title+0x1e1d4db), nas três runs, logo no começo; a alocação voltou a ter devolução e o nível 3 ficou quase desligado |
+| L3B1–3 | h17f (release) | base, intercalada com as A | 74,8 / 74,8 / 74,2 → **74,6 / 13,4** (a 12k: 103,3) | 9,6–9,8 | a régua da tarde (pode diferir da SP1 da noite por estado do PC) |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -339,5 +341,8 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     write watch, metade em blocos escritos só de vez em quando (o alvo do nível 2). Duas lições de método:
     (1) amostrar leituras deixando páginas sem acesso exige que **toda** falha num bloco já amostrado e
     acessível de novo seja refeita, porque outra thread pode ter devolvido o bloco entre a falha e o
-    tratador (CC4 caiu assim); (2) nossos próprios acessos censuram a medida se devolvem o bloco de vez.
+    tratador (CC4 caiu assim); (2) nossos próprios acessos censuram a medida se devolvem o bloco de vez. **Correção (L3, mesma tarde):** "na write-combined de 1.339 MB o jogo leu 0 de 13.321" valia
+    para os blocos onde algo foi devolvido; o vigia do nível 3, que amostra os intervalos deixados na placa,
+    viu o jogo ler 0x989a5f190 ali nas três runs. Um buffer pequeno lido de volta, como a exposição das
+    cutscenes escuras do upstream. Amostra sem leitura não prova que não há leitura.
 
