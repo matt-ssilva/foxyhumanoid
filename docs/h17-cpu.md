@@ -334,6 +334,22 @@ Lição 47. Para uma segunda tentativa:
 
 O interruptor fica desligado e não vai para o launcher.
 
+**Run de diagnóstico LZX1 (h17id, 2026-12-04): por que as cópias grandes ficaram de fora.**
+- Das 1.493 cópias declaradas pela primeira vez, 1.180 passaram pela regra de entrada, 259 tinham a
+  memória dividida com outro buffer e 54 não eram write-combined.
+- As duas que mais buscam (0x171ba90000 e 0x171b910000+0xff000) passaram pela regra, mas a proteção foi
+  recusada nas 75 tentativas: a memória delas é **mapeada** (`MEM_MAPPED`, páginas físicas em views) e
+  já está somente leitura pelas guardas das views (`PAGE_READONLY`). O nível 3 só aceita memória
+  privada, porque uma view tem outros endereços para a mesma página.
+- 0x95f176ed0 e 0x95f2461d0 têm a memória dividida: um buffer e uma cópia por endereço.
+
+O que mais busca está em views. É o mesmo que o censo já tinha apontado (a reserva write-combined de
+views, 3,2 MB por frame, §1c). Para entrar ali, o nível 3 precisaria tirar o acesso de todas as views
+de cada página física, dentro do esquema das guardas das views, que trabalha por bloco de 64 KiB. É um
+trabalho maior, e o ganho estimado continua em +3% a +8%. A pilha do caminho nosso que lê a página
+não saiu: capturada de dentro do tratador, ela para no despachante de exceções e só mostra o próprio
+tratador. Achar esse caminho pede desenrolar a pilha a partir do contexto da falha.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
