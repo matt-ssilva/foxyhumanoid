@@ -424,6 +424,23 @@ lista enquanto a submissão roda, e os slots dinâmicos são exclusivos até ela
 4. Builds h18 e h18d, com o SHA conferido. A preparação de ~1 h roda de madrugada, uma vez, e o A/B vem
    depois.
 
+**Leitura do código antes de codar (2026-12-04, à noite) [V]:**
+- **O tradutor tem 13 caminhos de acesso a buffer de tabela** em `lower.rs` (crus, estruturados de
+  passo 4+, abaixo de dword com atômicos, atômicos, cmpswap, tipados), cada um pedindo o handle com
+  `handle(site, src, false, (11|u, …))` ou `(12|u, stride)`. O desvio pela BVT precisa entrar em todos que
+  usam visão crua, com o deslocamento e o limite, e os estruturados (tipo 12) precisam virar crus pelo
+  caminho da BVT. Não é uma troca num lugar só. Cada caminho ganha um teste com o `tvt` forçado antes da
+  build, porque um erro custa uma preparação de ~1 h.
+- **O atalho de host só para o (c), sem preparação, tem um furo.** Trocar o `CreateConstantBufferView`
+  das tabelas frescas pela entrada da BVT deixaria o slot sem view. Só os loads de tabela que não são
+  "waterfall" (`bvt_entry` recusa os por lane) leem a BVT; um load por lane, ou por índice no heap, leria
+  o slot vazio. A d1 (`mirror_constant`) faz justamente isso, e o travamento dela nunca foi explicado:
+  fica anotado como suspeita nova para a d1. O MS3–MS6, que passou, criava a view **e** escrevia a
+  entrada. Então o (c) só pode deixar de criar a view se o tradutor passar a ler a BVT também nos loads
+  por lane (ou se esses loads forem contados e forem zero).
+- **Consequência para a ordem:** o tradutor vem primeiro, completo (os 13 caminhos, o load por lane da
+  BVT e a TVT), com testes aqui. Depois o host. Nenhuma build vai ao PC antes disso.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
