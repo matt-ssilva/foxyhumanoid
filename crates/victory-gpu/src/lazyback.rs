@@ -253,7 +253,9 @@ pub(crate) fn split(
     let mut out = Vec::with_capacity(declared.len());
     let mut heads = Vec::new();
     for (shadow, ranges) in declared {
-        if !shadow.lazy_fit() || (shadow.span().1 as usize) > most() {
+        let unfit = shadow.lazy_unfit().or_else(|| ((shadow.span().1 as usize) > most()).then_some("larger than VICTORY_LAZY_BACK_MAX_KB"));
+        if let Some(why) = unfit {
+            seen(&shadow, why, &ranges);
             out.push((shadow, ranges));
             continue;
         }
@@ -296,6 +298,12 @@ fn declare(
             s.slot_bytes -= freed;
         }
         let unfit = !crate::shadow::alone(start as u64, len as u64);
+        if unfit {
+            let (buffers, loose) = crate::shadow::sharing(start as u64, len as u64);
+            seen(shadow, &format!("its memory is shared: {buffers} title buffers and {loose} copies by address over it"), ranges);
+        } else {
+            seen(shadow, "made lazy when declared", ranges);
+        }
         s.copies.insert(
             id,
             Entry {
@@ -425,6 +433,26 @@ fn declare(
     eager
 }
 
+/// Diagnostics: says once a copy, the first time it is declared written, whether
+/// it is taken and why not, with its size and what this submission declared:
+/// to hold against the copies that fetch the most (the traffic lines).
+fn seen(shadow: &Shadow, why: &str, ranges: &[(usize, usize)]) {
+    static SEEN: Mutex<Option<std::collections::HashSet<u64>>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let set = seen.get_or_insert_with(Default::default);
+    if set.len() > 20_000 || !set.insert(shadow.id()) {
+        return;
+    }
+    let (start, len) = shadow.span();
+    let declared: usize = ranges.iter().map(|&(a, b)| b.saturating_sub(a)).sum();
+    tracing::info!(
+        copy = format_args!("{start:#x}+{len:#x}"),
+        declared = format_args!("{declared:#x}"),
+        why,
+        "lazy copy-back: a copy declared written for the first time"
+    );
+}
+
 /// Takes the access away from title memory `[a, b)` (whole pages) if it is all
 /// committed private read-write memory, write-combined or not: the protection
 /// it had, or `None` (nothing changed).
@@ -443,6 +471,14 @@ fn protect_run(a: usize, b: usize) -> Option<u32> {
         || !(info.Protect == PAGE_READWRITE || info.Protect == PAGE_READWRITE | PAGE_WRITECOMBINE)
         || (info.BaseAddress as usize).saturating_add(info.RegionSize) < b
     {
+        tracing::info!(
+            run = format_args!("{a:#x}..{b:#x}"),
+            state = format_args!("{:#x}", info.State),
+            kind = format_args!("{:#x}", info.Type),
+            protect = format_args!("{:#x}", info.Protect),
+            region_end = format_args!("{:#x}", (info.BaseAddress as usize).saturating_add(info.RegionSize)),
+            "lazy copy-back: a run could not be protected"
+        );
         return None;
     }
     // The bits before the protection: who faults in between finds them.
@@ -518,24 +554,51 @@ pub(crate) fn fault(at: usize, title: bool, safe: bool, code: usize) -> bool {
 /// Our own code touched a lazy page where no call of [`need`] came first: the
 /// place (once a site), loud in diagnostics.
 fn warn_ours(code: usize, at: usize) {
-    static SEEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    // The calls that led here, as offsets in our image (`layer+…`) where they
+    // are ours: the first eight frames of ours past the handler.
+    let mut frames = [std::ptr::null_mut::<std::ffi::c_void>(); 48];
+    // SAFETY: a buffer of that many pointers.
+    let n = unsafe { windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(0, 48, frames.as_mut_ptr(), std::ptr::null_mut()) } as usize;
+    let base = image_base();
+    let ours: Vec<String> = frames[..n]
+        .iter()
+        .map(|&f| f as usize)
+        .filter(|&f| f >= base && f < base + (64 << 20))
+        .take(16)
+        .map(|f| format!("layer+{:#x}", f - base))
+        .collect();
+    let key = ours.iter().take(8).fold(code as u64, |h, f| h.rotate_left(5) ^ f.len() as u64 ^ f.as_bytes().iter().fold(0u64, |a, &b| a.wrapping_mul(31).wrapping_add(u64::from(b))));
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.contains(&code) || seen.len() > 64 {
+    if seen.contains(&key) || seen.len() > 64 {
         return;
     }
-    seen.push(code);
+    seen.push(key);
+    let stack = ours.join(" ");
     #[cfg(feature = "diagnostics")]
     tracing::error!(
         code = format_args!("{code:#x}"),
         at = format_args!("{at:#x}"),
+        image = format_args!("{base:#x}"),
+        stack = %stack,
         "our code touched a page the lazy copy-back left on the card without asking for it first (VICTORY_LAZY_BACK)"
     );
     #[cfg(not(feature = "diagnostics"))]
     tracing::warn!(
         code = format_args!("{code:#x}"),
         at = format_args!("{at:#x}"),
+        image = format_args!("{base:#x}"),
+        stack = %stack,
         "our code touched a page the lazy copy-back left on the card without asking for it first (VICTORY_LAZY_BACK)"
     );
+}
+
+/// Where our image begins.
+fn image_base() -> usize {
+    unsafe extern "C" {
+        static __ImageBase: u8;
+    }
+    std::ptr::addr_of!(__ImageBase) as usize
 }
 
 /// `[at, at + len)` of title memory is about to be touched by `who`: what the

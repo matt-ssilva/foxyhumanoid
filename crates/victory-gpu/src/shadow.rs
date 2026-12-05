@@ -3894,8 +3894,22 @@ impl Shadow {
     /// card (`crate::lazyback`): a copy in the card's memory of a title
     /// buffer (not a window, not mapped, not in place) whose memory is all
     /// write-combined.
-    pub(crate) fn lazy_fit(&self) -> bool {
-        self.card.is_some() && self.place.is_none() && !self.window && !self.mapped && self.write_combined()
+    /// Why the lazy copy-back may not leave what shaders write in it on the
+    /// card, if it may not.
+    pub(crate) fn lazy_unfit(&self) -> Option<&'static str> {
+        if self.card.is_none() {
+            Some("not in the card's memory")
+        } else if self.place.is_some() {
+            Some("in place")
+        } else if self.window {
+            Some("a window outside buffers")
+        } else if self.mapped {
+            Some("mapped")
+        } else if !self.write_combined() {
+            Some("not write-combined")
+        } else {
+            None
+        }
     }
 
     /// Of a copy in the card's memory: the size of its card side (0 if none).
@@ -5926,9 +5940,17 @@ pub(crate) fn unregister(resource: usize, start: u64) {
 /// other title buffer (placed buffers may share memory) and no copy found by
 /// address lies over any of it (`crate::lazyback`).
 pub(crate) fn alone(start: u64, len: u64) -> bool {
+    let (buffers, loose) = sharing(start, len);
+    buffers <= 1 && loose == 0
+}
+
+/// How many title buffers and copies found by address lie over title memory
+/// `[start, start + len)` ([`alone`]; the diagnostics of `crate::lazyback`).
+pub(crate) fn sharing(start: u64, len: u64) -> (usize, usize) {
     let end = start + len;
     let over = buffers_read().range(..(end, usize::MAX)).filter(|(k, e)| k.0 < end && e.end > start).count();
-    over <= 1 && !LOOSE.read().unwrap_or_else(|e| e.into_inner()).iter().any(|(&(a, l), _)| a < end && a + l > start)
+    let loose = LOOSE.read().unwrap_or_else(|e| e.into_inner()).iter().filter(|&(&(a, l), _)| a < end && a + l > start).count();
+    (over, loose)
 }
 
 /// The title buffer holding `address`, as (start, length), without making
