@@ -310,7 +310,10 @@ struct Lower<'a> {
     /// The host's entry for a constant buffer of a table
     /// ([`super::shader::SLOT_BVT`]): copy slot, start, size; by block and
     /// descriptor load.
-    bvts: HashMap<(usize, Site, u8), [V; 3]>,
+    bvts: HashMap<(usize, Site, u8), [V; 4]>,
+    /// F1c's handles of raw buffers reached through the host's entry
+    /// ([`Lower::route`]), by block, descriptor load and access kind.
+    routes: HashMap<(usize, Site, u8, u32), V>,
     /// Blocks splitting the edge from one IR block to another.
     edges: HashMap<(usize, usize), usize>,
     /// Per IR block: a `done` export is behind every lane entering it.
@@ -2049,6 +2052,7 @@ impl<'a> Lower<'a> {
             handles: HashMap::new(),
             strides: HashMap::new(),
             bvts: HashMap::new(),
+            routes: HashMap::new(),
             edges: HashMap::new(),
             exported: vec![false; p.blocks.len()],
             rpo: vec![usize::MAX; p.blocks.len()],
@@ -7090,7 +7094,7 @@ impl<'a> Lower<'a> {
         // fits the slot runs.
         if super::mirror()
             && matches!(kind, Some(u) if u.kind == ResourceType::Cbv)
-            && let Some([copy, start, bytes]) = self.bvt_entry(src)?
+            && let Some([copy, start, bytes, _]) = self.bvt_entry(src)?
         {
             let zero = self.s.m.i32(0);
             let mirrored = self.s.m.cmp(self.cur, pred::NE, copy, zero);
@@ -8355,7 +8359,7 @@ impl<'a> Lower<'a> {
     /// constant buffer), the byte in that view where it begins, and its size.
     /// None for any other source, and for a table entry each lane has its own
     /// of (a waterfall loop).
-    fn bvt_entry(&mut self, src: &Source) -> Result<Option<[V; 3]>, Why> {
+    fn bvt_entry(&mut self, src: &Source) -> Result<Option<[V; 4]>, Why> {
         let Source::Loaded { load, first } = src else {
             return Ok(None);
         };
@@ -8385,7 +8389,9 @@ impl<'a> Lower<'a> {
         let byte = self.s.m.bin(c, Bin::Shl, slot, four);
         let h = self.s.root_srv_handle(super::shader::SLOT_BVT);
         let iu = self.s.m.undef(i32t);
-        let mask = self.s.m.i8(7);
+        // (The fourth dword, F1c's view to write through, only with it: the
+        // translations without it stay as they were.)
+        let mask = self.s.m.i8(if super::tvt() { 0xF } else { 7 });
         let align = self.s.m.i32(4);
         let r = self.s.op(
             c,
@@ -8395,13 +8401,79 @@ impl<'a> Lower<'a> {
             139,
             &[h, byte, iu, mask, align],
         );
-        let mut entry = [byte; 3];
-        for (k, e) in entry.iter_mut().enumerate() {
+        let mut entry = [self.s.m.i32(0); 4];
+        let read = if super::tvt() { 4 } else { 3 };
+        for (k, e) in entry.iter_mut().enumerate().take(read) {
             let f = self.s.m.extract(c, r, k as u32);
             *e = self.as_int(f);
         }
         self.bvts.insert(key, entry);
         Ok(Some(entry))
+    }
+
+    /// Whether `src` is a descriptor table's entry each lane shares (what the
+    /// host's table `SLOT_BVT` has an entry for: [`Lower::bvt_entry`]).
+    fn table_entry_shared(&self, src: &Source) -> bool {
+        let Source::Loaded { load, .. } = src else {
+            return false;
+        };
+        let table = matches!(
+            self.scalar
+                .get(load)
+                .and_then(|a| self.x.native.layout.get(a.param))
+                .map(|p| p.root),
+            Some(RootType::Table)
+        );
+        table && !self.x.res.waterfall.loads.contains(load)
+    }
+
+    /// F1c ([`super::tvt`]): the handle and byte of a raw buffer access
+    /// (`11 | u`; `u` has the UAV bit for a write) of `width` bytes at `byte`
+    /// through the descriptor `src`. Where the host's entry for the table's
+    /// slot names a raw view of its copy (`SLOT_BVT`: dword 0 to read, dword
+    /// 3 to write), that view at the entry's start (dword 1), and past the
+    /// entry's size (dword 2) a byte no view holds, which reads 0 and is not
+    /// written, as past a raw view's end; where it names none, the slot's
+    /// handle and the byte as before. Without the switch, and for a
+    /// descriptor that is not a table's entry of its own lane, as before.
+    fn route(&mut self, site: Site, src: &Source, u: u32, byte: V, width: u32) -> Result<(V, V), Why> {
+        let props = (11 | u, 0);
+        if !super::tvt() {
+            return Ok((self.handle(site, src, false, props)?, byte));
+        }
+        let Some([read, start, size, write]) = self.bvt_entry(src)? else {
+            return Ok((self.handle(site, src, false, props)?, byte));
+        };
+        let Source::Loaded { load, first } = src else {
+            return Ok((self.handle(site, src, false, props)?, byte));
+        };
+        let c = self.cur;
+        let zero = self.s.m.i32(0);
+        let copy = if u & 0x1000 != 0 { write } else { read };
+        let routed = self.s.m.cmp(c, pred::NE, copy, zero);
+        let key = (c, *load, *first, u);
+        let h = match self.routes.get(&key) {
+            Some(&h) => h,
+            None => {
+                // The slot as `handle` takes it, clamped as it would be.
+                let index = self.heap_index(*load, *first, false)?;
+                let (index, bounded) = self.raw_twin(src, index, false, props);
+                let index = if bounded { index } else { self.s.clamp_view_index(c, index) };
+                let pick = self.s.m.select(c, routed, copy, index);
+                let h = self.s.heap_handle_at(c, pick, false, false, props, true);
+                self.routes.insert(key, h);
+                h
+            }
+        };
+        let w = self.s.m.i32(width);
+        let end = self.s.m.bin(c, Bin::Add, byte, w);
+        let below = self.s.m.cmp(c, pred::IULT, byte, size);
+        let fits = self.s.m.cmp(c, pred::IULE, end, size);
+        let inside = self.s.m.bin(c, Bin::And, below, fits);
+        let at = self.s.m.bin(c, Bin::Add, start, byte);
+        let far = self.s.m.i32(0xFFFF_FFF0);
+        let moved = self.s.m.select(c, inside, at, far);
+        Ok((h, self.s.m.select(c, routed, moved, byte)))
     }
 
     /// The bytes per element of the buffer view `src` names, if the program
@@ -12939,11 +13011,13 @@ impl<'a> Lower<'a> {
                 }
                 (69, "bufferStore.f32")
             } else {
+                let width = 4 * count;
                 match index {
                     // A raw buffer (stride 1) written by index: the index is the byte.
                     Some(index) if used.is_some_and(|u| u.stride == 1) => {
                         let byte = self.s.m.bin(c, Bin::Add, index, off);
-                        args.push(self.handle(site, src, false, (11 | u, 0))?);
+                        let (h, byte) = self.route(site, src, u, byte, width)?;
+                        args.push(h);
                         args.extend([byte, iu]);
                     }
                     Some(index) => {
@@ -12951,11 +13025,22 @@ impl<'a> Lower<'a> {
                         if stride < 4 || !stride.is_multiple_of(4) {
                             return Err("a structured buffer of unknown stride");
                         }
-                        args.push(self.handle(site, src, false, (12 | u, stride))?);
-                        args.extend([index, off]);
+                        if super::tvt() && self.table_entry_shared(src) {
+                            // F1c: as a raw buffer, at the element's byte.
+                            let k = self.s.m.i32(stride);
+                            let at = self.s.m.bin(c, Bin::Mul, index, k);
+                            let byte = self.s.m.bin(c, Bin::Add, at, off);
+                            let (h, byte) = self.route(site, src, u, byte, width)?;
+                            args.push(h);
+                            args.extend([byte, iu]);
+                        } else {
+                            args.push(self.handle(site, src, false, (12 | u, stride))?);
+                            args.extend([index, off]);
+                        }
                     }
                     None => {
-                        args.push(self.handle(site, src, false, (11 | u, 0))?);
+                        let (h, off) = self.route(site, src, u, off, width)?;
+                        args.push(h);
                         args.extend([off, iu]);
                     }
                 }
@@ -13010,11 +13095,31 @@ impl<'a> Lower<'a> {
         } else {
             let mask = self.s.m.i8((1u8 << count) - 1);
             let align = self.s.m.i32(4);
+            let width = 4 * count;
             match index {
                 // A raw buffer (stride 1) read by index: the index is the byte.
                 Some(index) if used.is_some_and(|u| u.stride == 1) => {
                     let byte = self.s.m.bin(c, Bin::Add, index, off);
-                    let h = self.handle(site, src, false, (11 | u, 0))?;
+                    let (h, byte) = self.route(site, src, u, byte, width)?;
+                    self.s.op(
+                        c,
+                        "rawBufferLoad.f32",
+                        Attr::ReadOnly,
+                        self.s.t.res_ret,
+                        139,
+                        &[h, byte, iu, mask, align],
+                    )
+                }
+                Some(index) if super::tvt() && self.table_entry_shared(src) => {
+                    // F1c: a structured buffer as a raw one, at the element's byte.
+                    let stride = used.map_or(0, |u| u.stride);
+                    if stride < 4 || !stride.is_multiple_of(4) {
+                        return Err("a structured buffer of unknown stride");
+                    }
+                    let k = self.s.m.i32(stride);
+                    let at = self.s.m.bin(c, Bin::Mul, index, k);
+                    let byte = self.s.m.bin(c, Bin::Add, at, off);
+                    let (h, byte) = self.route(site, src, u, byte, width)?;
                     self.s.op(
                         c,
                         "rawBufferLoad.f32",
@@ -13040,7 +13145,7 @@ impl<'a> Lower<'a> {
                     )
                 }
                 None => {
-                    let h = self.handle(site, src, false, (11 | u, 0))?;
+                    let (h, off) = self.route(site, src, u, off, width)?;
                     self.s.op(
                         c,
                         "rawBufferLoad.f32",
@@ -14046,6 +14151,44 @@ mod tests {
             vec![constants, root(RootType::Table, 4, 1)],
             vec![used(ResourceType::Cbv, 0), used(ResourceType::Uav, 4)],
         )
+    }
+
+    #[test]
+    fn a_buffer_store_through_a_table_takes_the_hosts_entry_only_under_tvt() {
+        // The shader above stores a dword to the UAV of its table (raw, no
+        // index): with F1c it reaches it through the host's entry, the copy's
+        // view to write through, at its start and within its size.
+        let both = |mirror: bool, tvt: bool| {
+            crate::emit::tests_mirror::with(mirror, || {
+                crate::emit::tests_tvt::with(tvt, || reads_table_constant_buffer(false))
+            })
+            .unwrap()
+        };
+        let off = both(false, false);
+        let on = both(false, true);
+        assert!(!off.root_srvs.contains(&crate::emit::SLOT_BVT));
+        assert!(
+            on.root_srvs.contains(&crate::emit::SLOT_BVT),
+            "with VICTORY_TVT the store reads the host's table"
+        );
+        assert!(on.dxil.len() > off.dxil.len());
+        // With the mirror too: one entry read for both (the constant buffer's
+        // and the store's), and still more than the mirror alone.
+        let mirror = both(true, false);
+        let mirror_tvt = both(true, true);
+        assert!(mirror_tvt.dxil.len() > mirror.dxil.len());
+        // Without the switch, nothing changes: the same translation as before.
+        assert_eq!(both(false, false).dxil, off.dxil);
+        #[cfg(windows)]
+        match crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) {
+            Ok(mut v) => {
+                for dxil in [&on.dxil, &mirror_tvt.dxil] {
+                    let mut copy = dxil.clone();
+                    v.validate(&mut copy).expect("DXIL validation failed");
+                }
+            }
+            Err(e) => eprintln!("validator not available: {e}"),
+        }
     }
 
     #[test]

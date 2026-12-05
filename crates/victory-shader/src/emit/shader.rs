@@ -495,6 +495,20 @@ impl Shader {
 
     /// [`Shader::heap_handle`]; `bounded`: the index is inside the host's heap already
     /// ([`raw_views`]).
+    /// `index` clamped to the host view heap's null slot, as
+    /// [`Shader::heap_handle_at`] does for an index that is not bounded.
+    pub fn clamp_view_index(&mut self, block: usize, index: V) -> V {
+        let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
+        if limit == 0 {
+            return index;
+        }
+        let null = self.m.i32(limit);
+        let i32t = self.t.i32;
+        let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, null]);
+        self.m.tag(v, super::bitcode::Tag::Clamp);
+        v
+    }
+
     pub fn heap_handle_at(
         &mut self,
         block: usize,

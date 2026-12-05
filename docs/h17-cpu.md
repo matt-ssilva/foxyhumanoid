@@ -441,6 +441,24 @@ lista enquanto a submissão roda, e os slots dinâmicos são exclusivos até ela
 - **Consequência para a ordem:** o tradutor vem primeiro, completo (os 13 caminhos, o load por lane da
   BVT e a TVT), com testes aqui. Depois o host. Nenhuma build vai ao PC antes disso.
 
+**Tradutor, passo 1 (2026-12-04, commit deste registro):**
+- `tvt()` (`VICTORY_TVT=1`) está feito. A entrada da `SLOT_BVT` passou a ser lida com 4 dwords (o quarto
+  só com o interruptor).
+- `route()` está feito: escolhe a view crua da cópia (dword 0 para ler, dword 3 para escrever) ou o
+  slot de hoje, soma o início e manda para fora da view o que passa do tamanho.
+- Ligado nos caminhos principais: leitura e escrita cruas, com e sem índice, e os estruturados (viram
+  crus no caminho da BVT).
+- Testes: um novo (escrita por tabela só lê a BVT com o interruptor; sem ele, a tradução é a mesma de
+  antes) e os 207 do tradutor passando.
+
+**Falta no tradutor:**
+- os caminhos abaixo de dword e atômicos (`atomicBinOp`, `atomicCompareExchange`) e o
+  `format_load`;
+- os loads por lane (waterfall) e os descritores escolhidos por fluxo (Phi, Select);
+- a TVT das texturas;
+- um sinal por shader, que o host lê, dizendo que todo acesso a buffer de tabela passa pela BVT. Sem
+  esse sinal o host não pode deixar de criar a view do slot.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |

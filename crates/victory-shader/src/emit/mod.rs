@@ -211,6 +211,40 @@ pub fn mirror() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_MIRROR").is_some_and(|v| v == "1"))
 }
 
+/// `VICTORY_TVT=1` (F1c, `docs/h17-cpu.md` §1h): a raw or structured buffer a
+/// program reads or writes through a descriptor table is reached through the
+/// host's entry for the table's slot (`SLOT_BVT`): where it names a raw view of
+/// the host's copy (dword 0 to read, dword 3 to write), that view at the entry's
+/// start, within its size; where it names none, the slot as before. Off by
+/// default. Part of the translation (the shader cache keys on every switch the
+/// translator reads).
+pub fn tvt() -> bool {
+    #[cfg(test)]
+    if let Some(on) = tests_tvt::FORCED.with(|f| f.get()) {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TVT").is_some_and(|v| v == "1"))
+}
+
+/// A test's own setting of [`tvt`] (per thread).
+#[cfg(test)]
+pub(crate) mod tests_tvt {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(crate) static FORCED: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// Runs `f` with [`super::tvt`] `on`.
+    pub(crate) fn with<R>(on: bool, f: impl FnOnce() -> R) -> R {
+        let before = FORCED.with(|c| c.replace(Some(on)));
+        let r = f();
+        FORCED.with(|c| c.set(before));
+        r
+    }
+}
+
 /// A test's own setting of [`mirror`] (per thread: tests run in parallel).
 #[cfg(test)]
 pub(crate) mod tests_mirror {
