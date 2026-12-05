@@ -108,6 +108,9 @@ desenhos, porque a mistura das fases muda de run para run (lição 26). Ruído d
 | G2A1–3 | h17g (release) | `VICTORY_GUARD_FRAMES=32` (nível 2 de verdade: guardas descansando por frames) | 239,2 / 235,6 / 241,9 → **238,9 / 4,19** (a 12k: 324 / 321 / 330 ms) | 9,5–9,6 | **reprovado, −68%**: refreshes da thread de envio 104–111 ms por frame contra 13,4–13,6 (médias por run na fase de mundo); 36–39 mil proteções poupadas por frame, cada uma uma cópia; só ~13 dos 80–93 blocos abertos por frame eram reaberturas logo após a guarda (lição 46). As três terminaram pela reprodução, sem queda |
 | G2B1–3 | h17g (release) | base, intercalada | 75,4 / 76,2 / 73,9 → **75,2 / 13,30** (a 12k: 104 / 105 / 101 ms) | 9,6 | régua |
 | G2DA/G2DB | h17gd (diag) | o par em diagnóstico: `VICTORY_GUARD_FRAMES=32` contra sem ele, fase de mundo | DA 248,2 / 4,03; DB 75,5 / 13,25 | 9,5–9,7 | a troca de proteções caiu como previsto: blocos protegidos de novo por frame **185 contra 407 (−55%)**, ms trocando proteções (todas as threads) **6,6 contra 37,6 (−82%)**. Mas o refresh da thread de envio subiu de **14,8 para 112,8 ms** (65 flushes por frame, 514 blocos descansando, copiados a cada um). Poupou ~31 ms espalhados pelas threads e pôs ~98 ms no caminho da thread de envio. Na base, cada proteção custa ~92 µs (37,6 ms / 407): é o preço a atacar |
+| LZA1–3 | h17h (release) | `VICTORY_LAZY_BACK=1` (nível 3 de verdade: devolução sob demanda por cópia) | 129,8 / 118,0 / 125,8 → **124,5 / 8,0** (a 12k: 167 / 159 / 160 ms) | — | **reprovado, −40%**. As três terminaram pela reprodução, sem queda. Ver o par em diagnóstico |
+| LZB1–3 | h17h (release) | base, intercalada | 74,1 / 72,8 / 75,7 → **74,2 / 13,5** (a 12k: 103 / 106 / 104 ms) | — | régua |
+| LZDA/LZDB | h17hd (diag) | o par em diagnóstico, fase de mundo | DA 107,8 / 9,3; DB 75,8 / 13,2 | DA 7,3, DB 9,6 | as cópias que mais buscam (0x171ba90000 e 0x171b910000+0xff000, 1,03 MB cada) **não entraram**: continuaram buscadas, e os MB buscados caíram só 7% (13,97 contra 15,04), o pouso nada (28,1 contra 28,1 ms). Entraram ~27 cópias (5 MB declarados por frame) que quase não eram buscadas. O custo ficou: o trecho "cópias na memória da placa" da thread de envio subiu de 6,3 para 22,1 ms (~30 retratos por frame, cada um uma lista e uma cerca) e uma volta por frame de caminho nosso (cópia segura em 0x992adc000) prende a próxima submissão até a placa rodar a última escrita. A thread de envio foi de 63 para 128 ms por frame, e a placa ficou ociosa 56 contra 18 ms. Nenhuma volta pelo jogo (lição 47) |
 
 **Bisseção do travamento da d1 (2026-12-03, tarde; builds de diagnóstico com DRED light, carga "parado",
 `VICTORY_INPUT_PLAY_TAIL=900–1500`).** Todo travamento foi `0x887A0006` sem falha de página, numa execução
@@ -363,4 +366,10 @@ Matt viu, e o perfil (`logs/profile-<build>.txt`).
     poupadas por frame, refreshes de ~13,5 para 104–111 ms). A guarda que volta a cada frame é o preço de
     saber, entre duas submissões, se o jogo escreveu. O que se pode cortar é o custo de cada proteção,
     não a proteção.
+47. **Conferir que o alvo entra antes de medir o ganho** (LZ, 2026-12-04). O nível 3 foi desenhado para as
+    cópias write-combined que mais buscam (11,2 MB por frame), e elas não entraram: a regra de entrada
+    (`alone`, `lazy_fit`) deixou de fora justamente essas, e o lote mediu o custo da máquina sobre cópias
+    que quase não buscavam (−40% de fps, −7% de MB buscados). Antes do A/B, uma run curta em diagnóstico
+    com a linha da peça listando **quais** cópias entraram, contra a lista das que mais buscam. Segundo:
+    nada por submissão que custe uma lista e uma cerca (os retratos): só onde for preciso.
 

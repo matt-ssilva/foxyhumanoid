@@ -315,6 +315,25 @@ como o relay.
 5. As linhas do log, depois as builds h17h e h17hd, com o SHA-256 conferido. Sem preparação: nada no
    tradutor muda.
 
+**Resultado (LZA/LZB release 3+3, LZDA/LZDB diagnóstico, h17h/h17hd):** reprovado, **8,0 contra 13,5 fps**
+a 6 mil desenhos (−40%). Nenhuma queda, e nenhuma volta pelo código do jogo. No par em diagnóstico:
+- as cópias que mais buscam (0x171ba90000 e 0x171b910000+0xff000) **não entraram**; os MB buscados caíram
+  só 7% e o pouso não mudou (28,1 ms). Entraram ~27 cópias, com 5 MB declarados por frame, que quase não
+  eram buscadas;
+- o custo apareceu inteiro: ~30 retratos por frame, cada um uma lista e uma cerca, levaram o trecho de
+  cópias na placa da thread de envio de 6,3 para 22,1 ms. Uma volta por frame vinda de caminho nosso
+  (cópia segura, página 0x992adc000) prende a submissão seguinte até a placa rodar a última escrita;
+- a thread de envio foi de 63 para 128 ms por frame, e a placa ficou ociosa 56 contra 18 ms.
+
+Lição 47. Para uma segunda tentativa:
+- saber por que as cópias grandes ficaram de fora (memória dividida com outro buffer? `alone` conta
+  buffers colocados sobre a mesma memória);
+- logar quais cópias entram;
+- tirar os retratos do caminho comum;
+- achar o caminho nosso que lê a página.
+
+O interruptor fica desligado e não vai para o launcher.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
