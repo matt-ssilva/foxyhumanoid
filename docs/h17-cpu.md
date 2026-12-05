@@ -350,6 +350,80 @@ trabalho maior, e o ganho estimado continua em +3% a +8%. A pilha do caminho nos
 não saiu: capturada de dentro do tratador, ela para no despachante de exceções e só mostra o próprio
 tratador. Achar esse caminho pede desenrolar a pilha a partir do contexto da falha.
 
+## 1h. F1c: tradutor pela tabela por slot (desenho, 2026-12-04)
+
+Escrito antes do código. Peça 5 do §1. É a próxima por decisão do Matt; o nível 3 fica para depois (roteiro).
+
+**Por que [V]:**
+- A tradução custa ~6,2 µs por chamada e ~310 ms por frame somando todas as threads (bench das runs LZB).
+- `State::tables` responde por 69% das threads de tradução, e 83% disso está no caminho fresco
+  (proposta 3, §1).
+- Por frame, o host faz **15.792 gêmeos crus** de views de buffer (`VICTORY_RAW_VIEWS`) e cria uma view a
+  cada tabela fresca (`make_twinned`, `buffer_srv`, `CreateConstantBufferView`).
+- O tradutor já sabe ler um constant buffer de tabela pela `SLOT_BVT`: view crua da cópia, deslocamento
+  e tamanho, com `VICTORY_MIRROR=1`, que é padrão. Esse caminho foi validado em 4 de 4 runs sem travar
+  (MS3–MS6). O travamento da d1 vinha dos bytes lidos ao vivo, não do caminho.
+
+**O interruptor:** `VICTORY_TVT=1`, desligado por padrão. Ele entra na tradução e na chave do cache, como o
+`mirror`. Todas as mudanças do tradutor vão juntas, numa preparação só de ~1 h. Depois disso, o que cada
+parte faz é decidido pelo host, em tempo de execução, por subinterruptores sem preparação nova:
+`VICTORY_TVT_BUFFERS`, `VICTORY_TVT_CBV`, `VICTORY_TVT_VIEWS`. Entrada zerada quer dizer o caminho de
+hoje, então o mesmo shader roda com qualquer combinação.
+
+**Tradutor (`victory-shader`, `lower.rs`), com `tvt()`:**
+1. **Buffers crus e estruturados de tabela** (tipo DXIL 11, leitura e escrita; os estruturados já viram
+   crus, índice vezes passo):
+   - a entrada da `SLOT_BVT` passa a ser lida para eles também (`bvt_entry` deixa de ser só de CBV);
+   - se o dword 0 não for zero, a leitura usa o handle da view crua da cópia (dword 0) e a escrita a
+     view crua de escrita (dword 3, hoje reservado), com o endereço mais o início (dword 1) e o limite
+     no tamanho (dword 2);
+   - fora do limite, a leitura dá zero e a escrita é descartada, como numa view crua do D3D12;
+   - dword 0 zerado: o gêmeo cru de hoje.
+
+   Views tipadas de buffer continuam views, porque têm conversão de formato.
+2. **Views de recurso de tabela (texturas):** o índice no heap vira `TVT[slot do jogo]` quando a entrada
+   não é zero, e o slot de hoje quando é. A TVT é uma tabela nova de 2^21 entradas de 4 B, numa SRV raiz
+   nova como a `SLOT_STRIDES` (uma leitura a mais por descritor, deduplicada por bloco como os
+   `handles`). Amostradores ficam como estão; a F2 espera o censo.
+
+**Host (`victory-gpu`):**
+- **(a)+(b) `VICTORY_TVT_BUFFERS`:** ao montar a tabela, uma SRV ou UAV de buffer cuja memória está numa
+  cópia do host escreve a entrada da BVT, sem gêmeo nem view:
+  - a view crua de leitura e a de escrita da cópia são feitas uma vez por cópia (`copy_view`);
+  - a função nova `mirror_buffer` generaliza a `mirror_constant`: dwords 1–3 primeiro, o dword 0 por
+    último.
+- **(c) `VICTORY_TVT_CBV`:** o constant buffer de tabela fresca vai pela entrada de retrato
+  (`snap_entry`, o caminho validado), mas sem criar a view antes.
+- **(d) `VICTORY_TVT_VIEWS`:**
+  - um cache persistente de views distintas, com chave nas palavras do registro e na identidade do
+    recurso do host (~2 mil, F0), liberado por época de GPU;
+  - a TVT escrita na sincronização do heap e nas tabelas: 4 B alinhados, antes da submissão que lê;
+  - a tabela deixa de ser fresca quando todas as entradas dela vão pela TVT ou pela BVT.
+
+**O cuidado da d1:** só vai pela BVT um buffer que a cópia já entrega ao vivo hoje. As views de buffer
+"placed" já leem a cópia ao vivo e não travam. Constant buffers só pelo retrato. A cópia fica viva pela
+lista enquanto a submissão roda, e os slots dinâmicos são exclusivos até ela terminar, como na
+`mirror_constant`.
+
+**Critério (escrito antes do teste):**
+- **Release, 3+3 intercalado:** tudo do F1c ligado contra desligado, na mesma build, com tradução por
+  chamada **−30%** e placa no máximo **+5%** (ociosa e ocupada pela linha do relógio da placa).
+- **Estabilidade:** nenhum travamento em 3 runs.
+- **Visual:** nenhum defeito grave novo; o Matt olha HUD, personagem e uma cutscene.
+- **Par em diagnóstico:**
+  - gêmeos crus por frame **−80%**;
+  - views criadas por tabela fresca **−80%**;
+  - entradas de BVT e TVT escritas por frame, e as que caíram no caminho de hoje.
+- **Se não passar:** desligar uma parte por vez (BUFFERS, CBV, VIEWS) para achar qual pesa.
+
+**Ordem do código:**
+1. O tradutor, com testes aqui: os testes de `lower.rs` com o `tvt` forçado, como os do `mirror`, e a
+   validação dos shaders.
+2. Host (a)+(b), depois (c), depois (d).
+3. As linhas do log.
+4. Builds h18 e h18d, com o SHA conferido. A preparação de ~1 h roda de madrugada, uma vez, e o A/B vem
+   depois.
+
 ## 2. O paralelo com Ryujinx e yuzu [E]
 
 | Peça | O que eles fazem | O que usamos |
